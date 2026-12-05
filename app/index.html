@@ -794,6 +794,7 @@ const TABS = [   // [chave, nome, ícone, grupo da barra lateral, mostra o mês 
   ['compras','Compras','shopping-cart','Planejar',false],
   ['reserva','Reserva','piggy-bank','Planejar',false],
   ['extrato','Gastos','receipt-text','Dados',true],
+  ['assistente','Assistente','sparkles','Dados',true],
   ['config','Configurações','settings','Sistema',false]
 ];
 const afterRender = [];
@@ -2340,7 +2341,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-05 h · Gastos: aba Pix (para quem e quando), NuPay/iFood/99 identificados, descrições limpas';
+const APP_VERSAO = '2026-12-05 i · Assistente: IA local (Ollama neste computador) que analisa orçamento, gastos e Pix';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
@@ -3286,6 +3287,148 @@ function viewExtrato(){
 }
 let buscaExtrato = '';
 
+/* ═════════════ Assistente (IA local) ═════════════
+   Roda só neste computador: conversa com o Ollama em 127.0.0.1 (nada vai para a internet). O assistente NÃO recebe o extrato inteiro: recebe um resumo
+   calculado aqui pelo app (totais, categorias, estabelecimentos, Pix). O botão "Ver o que ela recebe" mostra o texto exato. A conversa fica só na tela. */
+const IA_URL = 'http://127.0.0.1:11434', IA_PADRAO = 'qwen2.5:7b';
+let iaStatus = { ok:null, modelos:[] }, iaMsgs = [], iaBusy = false, iaAbort = null;
+async function iaChecar(){
+  const ctl = new AbortController(), t = setTimeout(()=>ctl.abort(), 2500);
+  try{
+    const r = await fetch(IA_URL+'/api/tags', { signal:ctl.signal }), j = await r.json();
+    iaStatus = { ok:true, modelos:(j.models||[]).map(x=>x.name) };
+  }catch(e){ iaStatus = { ok:false, modelos:[] }; }
+  clearTimeout(t);
+}
+const iaModelo = () => { const s = lsGet('cf-ia-modelo'); return iaStatus.modelos.includes(s) ? s : iaStatus.modelos.includes(IA_PADRAO) ? IA_PADRAO : (iaStatus.modelos[0] || IA_PADRAO); };
+/* Resumo que o assistente recebe (tudo já calculado; o modelo só lê e explica). Limitado a ~9 mil caracteres para caber no contexto. */
+function contextoIA(){
+  const m = month, S = summary(m), L = [], R = brl;
+  L.push(`MÊS EM ANÁLISE: ${fmtMesLongo(m)}.`);
+  L.push(`PLANO DO MÊS: receita ${R(S.receita)}; comprometido ${R(S.comprometido)} (${S.p==null?'sem receita':pct(S.p)} da receita); sobra ${R(S.saldo)}; situação: ${STATUS_TXT[S.st].badge}.`);
+  const cats = [...S.porCat.entries()].filter(([,e])=>e.v>0).sort((a,b)=>b[1].v-a[1].v).slice(0,14).map(([c,e])=>`${c} ${R(e.v)}`);
+  if(cats.length) L.push('Despesas planejadas por categoria: '+cats.join('; ')+'.');
+  const maiores = S.rows.filter(x=>x.v>0).sort((a,b)=>b.v-a.v).slice(0,12).map(x=>`${x.d.descricao||'(despesa)'} ${R(x.v)}${x.d.tipo==='Parcelada'&&parcelaLabel(x.d,m)?` (parcela ${parcelaLabel(x.d,m)})`:''}`);
+  if(maiores.length) L.push('Maiores contas do mês: '+maiores.join('; ')+'.');
+  const prox = []; for(let i=1;i<=5;i++){ const s = summary(m+i); prox.push(`${fmtMesCurto(m+i)}: ${R(s.comprometido)} comprometido de ${R(s.receita)} (${s.p==null?'—':pct(s.p)})`); }
+  L.push('Próximos meses: '+prox.join('; ')+'.');
+  const E = state.extrato.linhas;
+  if(!E.length){ L.push('EXTRATO: nenhum extrato importado ainda (sem dados de gastos reais, estabelecimentos ou Pix).'); return L.join('\n'); }
+  const a = m-2, ls = gastosEntre(a, m), tot = round2(sum(ls, gastoDe));
+  L.push(`EXTRATO IMPORTADO, de ${fmtMesCurto(a)} a ${fmtMesCurto(m)}: gasto total ${R(tot)} em ${ls.length} lançamentos.`);
+  L.push('Gasto por mês: '+[0,1,2].map(i=>`${fmtMesCurto(a+i)} ${R(round2(sum(gastosEntre(a+i,a+i), gastoDe)))}`).join('; ')+'.');
+  const topCat = [...somaPor(ls, l=>l.cat).entries()].filter(([,e])=>e.v>0).sort((x,y)=>y[1].v-x[1].v).slice(0,12).map(([c,e])=>`${c} ${R(e.v)} (${e.n}x)`);
+  if(topCat.length) L.push('Gasto real por categoria: '+topCat.join('; ')+'.');
+  const topLoja = [...somaPor(ls, chaveLoja).values()].filter(e=>e.v>0).sort((x,y)=>y.v-x.v).slice(0,22).map(e=>`${nomeLoja(e)} ${R(e.v)} (${e.n}x)`);
+  if(topLoja.length) L.push('Onde mais gastou (estabelecimentos): '+topLoja.join('; ')+'.');
+  const pixG = env => { const mp = new Map(); for(const l of linhasPeriodo(a, m)){ const i = infoL(l); if(i.tipo!=='pix' || l.cat===CAT_IGNORAR || (env ? l.valor>=0 : l.valor<=0)) continue; const g = mp.get(i.chave) || { nome:i.nome, v:0, n:0, ult:'' }; g.v = round2(g.v+Math.abs(l.valor)); g.n++; if(l.d>g.ult) g.ult = l.d; mp.set(i.chave, g); } return [...mp.values()].sort((x,y)=>y.v-x.v); };
+  const env = pixG(true), rec = pixG(false);
+  if(env.length) L.push(`Pix e transferências ENVIADOS (total ${R(round2(sum(env,g=>g.v)))}): `+env.slice(0,14).map(g=>`${g.nome} ${R(g.v)} em ${g.n} Pix (último em ${dataBR(g.ult)})`).join('; ')+'.');
+  if(rec.length) L.push(`Pix RECEBIDOS (total ${R(round2(sum(rec,g=>g.v)))}): `+rec.slice(0,6).map(g=>`${g.nome} ${R(g.v)} em ${g.n} (último em ${dataBR(g.ult)})`).join('; ')+'.');
+  const nu = semLojaNuPay(); if(nu.length) L.push(`${nu.length} compra(s) via NuPay sem a loja identificada, somando ${R(round2(sum(nu, l=>Math.abs(l.valor))))}.`);
+  return L.join('\n').slice(0, 9000);
+}
+const iaSistema = () => `Você é o assistente financeiro do aplicativo "Orçamento comprometido", usado por uma única pessoa para entender o próprio dinheiro. Responda sempre em português do Brasil, de forma direta e curta (no máximo uns 8 linhas ou uma lista curta), com valores em reais. Use SOMENTE os dados abaixo: nunca invente valores, datas, lojas ou pessoas. Se a informação não estiver nos dados, diga o que falta (por exemplo, importar o extrato). Os valores em R$ já foram calculados pelo app: copie-os, não recalcule totais. Quando comparar, cite os dois números. Pode sugerir prioridades, cortes e hábitos; não recomende investimentos específicos nem dê consultoria jurídica ou fiscal.\n\nDADOS DO APP:\n${contextoIA()}`;
+async function iaEnviar(txt){
+  txt = (txt||'').trim(); if(!txt || iaBusy) return;
+  const resp = { r:'a', t:'' }; iaMsgs.push({ r:'u', t:txt }, resp);
+  iaBusy = true; iaAbort = new AbortController(); iaDesenha(); iaBotao();
+  const hist = iaMsgs.slice(0,-1).slice(-9).map(x=>({ role:x.r==='u'?'user':'assistant', content:x.t }));
+  try{
+    const r = await fetch(IA_URL+'/api/chat', { method:'POST', signal:iaAbort.signal, headers:{ 'content-type':'application/json' },
+      body: JSON.stringify({ model:iaModelo(), stream:true, messages:[{ role:'system', content:iaSistema() }, ...hist], options:{ num_ctx:8192, temperature:0.2, num_predict:800 } }) });
+    if(!r.ok) throw new Error('http '+r.status);
+    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+    for(;;){
+      const { done, value } = await rd.read(); if(done) break;
+      buf += dec.decode(value, { stream:true });
+      for(let i; (i = buf.indexOf('\n'))>=0; ){
+        const ln = buf.slice(0,i).trim(); buf = buf.slice(i+1); if(!ln) continue;
+        let j; try{ j = JSON.parse(ln); }catch(e){ continue; }
+        if(j.error) throw new Error(String(j.error));
+        if(j.message && j.message.content){ resp.t += j.message.content; iaDesenha(); }
+      }
+    }
+    if(!resp.t.trim()) resp.t = '(sem resposta)';
+  }catch(e){
+    if(e && e.name==='AbortError') resp.t = resp.t ? resp.t+'\n\n(interrompido)' : '(interrompido)';
+    else { resp.t = (resp.t ? resp.t+'\n\n' : '') + 'Não consegui falar com a IA local. Confira se ela está ligada (veja o aviso ao lado) e tente de novo.'; resp.erro = true; iaStatus.ok = null; }
+  }
+  iaBusy = false; iaAbort = null; iaDesenha(); iaBotao();
+}
+/* markdown simples: **negrito**, listas com -, *, • ou 1. e parágrafos (tudo montado com h(), sem innerHTML) */
+function mdLite(t){
+  const inline = s => { const out = []; let i = 0; for(const x of s.matchAll(/\*\*(.+?)\*\*/g)){ if(x.index>i) out.push(s.slice(i, x.index)); out.push(h('b','font-semibold',x[1])); i = x.index + x[0].length; } if(i<s.length) out.push(s.slice(i)); return out; };
+  const blocos = []; let lista = null;
+  for(const raw of t.split('\n')){
+    const ln = raw.replace(/\s+$/,''), li = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(ln);
+    if(li){ if(!lista){ lista = h('ul','list-disc pl-5 space-y-0.5'); blocos.push(lista); } lista.append(h('li','',...inline(li[1]))); continue; }
+    lista = null; if(!ln.trim()) continue;
+    blocos.push(h('p','',...inline(ln.replace(/^#+\s*/,''))));
+  }
+  return blocos;
+}
+const IA_RAPIDAS = ['Onde mais gastei no período?','Para quem foram meus Pix e quando?','Meu mês está apertado? O que posso cortar?','Quanto gastei com iFood, 99 e Uber?','Como ficam os próximos meses?'];
+function iaBolha(x){
+  const eu = x.r==='u';
+  return h('div',`flex ${eu?'justify-end':'justify-start'}`,
+    h('div',`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[0.84rem] leading-relaxed space-y-1.5 ring-1 ${eu?'bg-fg/[0.09] ring-fg/15':x.erro?'bg-coral/10 ring-coral/25':'bg-fg/[0.04] ring-fg/10'}`,
+      ...(x.t ? mdLite(x.t) : [h('span','text-dim','Pensando…')])));
+}
+function iaDesenha(){
+  const el = document.getElementById('iaLista'); if(!el) return;
+  const perto = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+  el.replaceChildren(...(iaMsgs.length ? iaMsgs.map(iaBolha) : [h('div','m-auto text-center max-w-sm text-sm text-dim py-8', ic('sparkles','w-6 h-6 mx-auto mb-2 text-mut'), 'Pergunte o que quiser sobre o seu orçamento ou o seu extrato. Por exemplo: “para onde foi o dinheiro este mês?”')]));
+  if(!iaMsgs.length) icons();
+  if(perto) el.scrollTop = el.scrollHeight;
+}
+function iaBotao(){
+  const b = document.getElementById('iaBtn'); if(!b) return;
+  b.replaceChildren(ic(iaBusy?'square':'send','w-4 h-4'), iaBusy?'Parar':'Enviar'); icons();
+}
+function modalContextoIA(){
+  openModal(['O que o assistente recebe','max-w-2xl'],
+    h('p','text-sm text-mut mb-3','Este é o resumo, calculado pelo app, que vai junto com cada pergunta. Ele só chega à IA que roda neste computador. O extrato completo e suas senhas nunca são enviados.'),
+    h('pre','max-h-[55vh] overflow-auto scroll-thin whitespace-pre-wrap rounded-xl border border-hair bg-fg/[0.04] p-3 text-[0.72rem] leading-relaxed',contextoIA()),
+    h('div','flex justify-end mt-4', h('button','btn btn-primary',{type:'button',onclick:closeModal},'Fechar')));
+}
+function viewAssistente(){
+  if(iaStatus.ok===null) iaChecar().then(()=>{ if(tab==='assistente') render(); });
+  const ok = iaStatus.ok===true;
+  const estado = ok ? pill('ok','IA local ligada') : iaStatus.ok===null ? pill('none','Verificando…') : pill('warn','IA local desligada');
+  const modeloSel = ok && iaStatus.modelos.length>1 ? h('select','fld !h-8 !text-[0.78rem] !w-auto',{'aria-label':'Modelo da IA',title:'Modelo da IA (o maior responde melhor; o menor é mais rápido)'},
+    iaStatus.modelos.map(n=>h('option',{value:n},n))) : null;
+  if(modeloSel){ modeloSel.value = iaModelo(); modeloSel.addEventListener('change',()=>lsSet('cf-ia-modelo',modeloSel.value)); }
+  const limpar = h('button','btn !h-8',{type:'button',title:'Apagar a conversa da tela',onclick:()=>{ if(iaBusy && iaAbort) iaAbort.abort(); iaMsgs = []; iaDesenha(); }}, ic('eraser','w-4 h-4'),'Limpar');
+  const cab = h('div','flex flex-wrap items-end justify-between gap-3 shrink-0',
+    h('div','max-w-[70ch]',
+      h('div','flex items-center gap-2 text-lg font-semibold tracking-tight', ic('sparkles','w-5 h-5 text-mut'),'Assistente'),
+      h('p','text-sm text-mut mt-1','Pergunte sobre o seu orçamento e o seu extrato. A IA roda só neste computador: nada é enviado para a internet.')),
+    h('div','flex flex-wrap items-center gap-2', estado, modeloSel, limpar));
+  const lista = h('div','flex-1 min-h-0 overflow-y-auto scroll-thin p-4 flex flex-col gap-3',{id:'iaLista',role:'log','aria-live':'polite','aria-label':'Conversa com o assistente'});
+  const ta = h('textarea','fld !h-auto min-h-[2.6rem] max-h-32 resize-none flex-1 py-2',{rows:'1',placeholder:ok?'Pergunte algo… (Enter envia, Shift+Enter quebra a linha)':'Ligue a IA local para conversar',disabled:!ok,'aria-label':'Mensagem para o assistente'});
+  const enviar = ()=>{ if(iaBusy){ if(iaAbort) iaAbort.abort(); return; } const t = ta.value; if(!t.trim()) return; ta.value = ''; iaEnviar(t); };
+  ta.addEventListener('keydown',e=>{ if(e.key==='Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); enviar(); } });
+  const btn = h('button','btn btn-primary shrink-0',{type:'button',id:'iaBtn',disabled:!ok,onclick:enviar}, ic(iaBusy?'square':'send','w-4 h-4'), iaBusy?'Parar':'Enviar');
+  const chat = h('section','glass rounded-2xl flex flex-col min-h-[28rem] xl:min-h-0 overflow-hidden', lista,
+    h('div','shrink-0 flex items-end gap-2 p-3 border-t border-hair', ta, btn));
+  const rapidas = h('div','flex flex-col gap-1.5', IA_RAPIDAS.map(q=>h('button','btn !h-auto !min-h-[2.1rem] !py-1.5 !text-[0.78rem] !justify-start text-left',{type:'button',disabled:!ok||iaBusy,onclick:()=>iaEnviar(q)}, q)));
+  const ligar = !ok && iaStatus.ok===false ? h('div','rounded-xl border border-hair bg-fg/[0.04] p-3 text-[0.78rem] text-mut leading-snug',
+    h('div','font-semibold text-fg mb-1','Como ligar a IA'),
+    'Abra a pasta ', h('b','text-fg','%LOCALAPPDATA%\\Orcamento\\ia'), ' e dê duplo clique em ', h('b','text-fg','iniciar-ia.vbs'), '. Espere uns 10 segundos e toque em “Verificar de novo”. O resto do app funciona normalmente sem a IA.',
+    h('button','btn !h-8 mt-2.5',{type:'button',onclick:()=>{ iaStatus = { ok:null, modelos:[] }; render(); }}, ic('refresh-cw','w-4 h-4'),'Verificar de novo')) : null;
+  const lateral = h('aside','flex flex-col gap-4 min-h-0 xl:overflow-y-auto scroll-thin',
+    h('section','glass rounded-2xl p-4 flex flex-col gap-2.5 shrink-0', cardTitle('message-circle','Perguntas rápidas'), rapidas),
+    ligar,
+    h('section','glass rounded-2xl p-4 shrink-0',
+      cardTitle('shield-check','Privacidade'),
+      h('p','text-[0.78rem] text-mut leading-snug','A IA funciona neste computador, sem internet. Ela recebe só um resumo (totais, categorias, lojas e Pix do período) e a conversa não é guardada: some ao fechar o app.'),
+      h('button','btn !h-8 mt-2.5',{type:'button',onclick:modalContextoIA}, ic('eye','w-4 h-4'),'Ver o que ela recebe')),
+    h('p','text-[0.68rem] text-dim leading-snug px-1','Respostas de IA podem errar, principalmente contas. Confira os valores nas telas do app antes de decidir algo importante.'));
+  afterRender.push(iaDesenha);
+  return h('div','flex flex-col gap-4 xl:h-full min-h-0 fade-in', cab, h('div','grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_20rem] gap-4 xl:flex-1 min-h-0 [&>*]:min-w-0', chat, lateral));
+}
+
 /* ═════════════ Janela do aplicativo ═════════════
    (A versão com Assistente de IA está na pasta v2-com-ia do repositório.) */
 const hostApp = () => window.__host || null;   // presente so no aplicativo instalado (Orcamento.exe); null no navegador
@@ -3314,7 +3457,7 @@ function render(){
       onclick:()=>{ if(escopo!==k){ escopo = k; lsSet('cf-escopo',k); render(); } }}, l)));
   bkAtualizaUI(); atualizaLembretes();
   $('#view').replaceChildren(tab==='painel'?viewPainel(): tab==='projecao'?viewProjecao(): tab==='agenda'?viewAgenda(): tab==='receitas'?viewReceitas(): tab==='config'?viewConfig()
-    : tab==='compras'?viewCompras(): tab==='reserva'?viewReserva(): tab==='extrato'?viewExtrato(): viewTable(tab));
+    : tab==='compras'?viewCompras(): tab==='reserva'?viewReserva(): tab==='extrato'?viewExtrato(): tab==='assistente'?viewAssistente(): viewTable(tab));
   if(!animarEntrada){ const raiz = $('#view').firstElementChild; if(raiz) raiz.classList.remove('fade-in'); }
   animarEntrada = false;
   icons();
