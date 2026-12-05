@@ -2170,6 +2170,9 @@ function viewConfig(){
         const novo = nome.value.trim(), old = c.nome;
         if(!novo || state.categorias.some((x,j)=>j!==i && x.nome===novo)){ nome.value = old; return; }
         state.despesas.forEach(d=>{ if(d.categoria===old) d.categoria = novo; });
+        state.extrato.linhas.forEach(l=>{ if(l.cat===old) l.cat = novo; });                                 // extrato, regras e limites acompanham o novo nome
+        for(const k of Object.keys(state.extrato.regras)) if(state.extrato.regras[k]===old) state.extrato.regras[k] = novo;
+        if(state.limites[old]!=null){ state.limites[novo] = state.limites[old]; delete state.limites[old]; }
         if(P.impostoCat===old) P.impostoCat = novo;
         c.nome = novo; save(); drawImposto();
       });
@@ -2272,8 +2275,10 @@ function viewConfig(){
               if(confirm('Voltar aos dados iniciais? Suas alterações serão perdidas.')){
                 state = SEED(); save(); month = defaultMonth(); render(); toast('Dados iniciais restaurados.');
               }
-            }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais'))))));
+            }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
+          h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
+const APP_VERSAO = '2026-12-05 · Painel com parcelas e compras, regras, conciliação, recorrências, fechamento e lembretes';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
