@@ -67,24 +67,27 @@ if(!window.tailwind || !window.lucide){
 }
 :root[data-theme="vidro-escuro"]{
   color-scheme:dark;
-  --bg-app:13 15 32; --bg-card:34 38 64; --bg-elevated:44 48 78;
-  --border-subtle:rgb(255 255 255 / .12); --hair-line:rgb(255 255 255 / .09);
-  --text-primary:246 247 255; --text-secondary:204 211 228; --text-tertiary:167 177 200;
+  /* Carvão: quase preto, neutro (sem tom azul), painéis quase opacos e desfoque mínimo. O véu branco translúcido + brilhos coloridos
+     do escuro anterior deixavam o vidro "embaçado"; aqui o painel é escuro de verdade e o brilho de fundo é discreto. */
+  --bg-app:10 10 12; --bg-card:22 22 25; --bg-elevated:30 30 34;
+  --border-subtle:rgb(255 255 255 / .09); --hair-line:rgb(255 255 255 / .07);
+  --text-primary:242 242 244; --text-secondary:196 197 203; --text-tertiary:146 148 156;
   --accent-primary:10 132 255; --accent-soft:rgb(10 132 255 / .24); --accent-support:191 90 242;
   --positive:50 210 92; --warning:255 160 12; --danger:255 78 66; --on-accent:255 255 255;
-  --tab-active:rgb(255 255 255 / .14); --hl:rgb(255 255 255 / .10);
-  --shadow:0 18px 50px -20px rgb(0 0 0 / .75);
-  --glass-bg:linear-gradient(180deg, rgb(255 255 255 / .11), rgb(255 255 255 / .05));
-  --glass-border:rgb(255 255 255 / .16);
-  --side-bg:linear-gradient(180deg, rgb(255 255 255 / .10), rgb(255 255 255 / .05));
-  --fill:rgb(255 255 255 / .08); --fill-2:rgb(255 255 255 / .14);
-  --seg-bg:rgb(255 255 255 / .09); --seg-sel:rgb(255 255 255 / .20);
+  --tab-active:rgb(255 255 255 / .10); --hl:rgb(255 255 255 / .05);
+  --shadow:0 16px 40px -22px rgb(0 0 0 / .9);
+  --glass-bg:linear-gradient(180deg, rgb(24 24 27 / .92), rgb(19 19 22 / .90));
+  --glass-border:rgb(255 255 255 / .08);
+  --side-bg:linear-gradient(180deg, rgb(22 22 25 / .92), rgb(16 16 19 / .90));
+  --fill:rgb(255 255 255 / .06); --fill-2:rgb(255 255 255 / .11);
+  --seg-bg:rgb(255 255 255 / .06); --seg-sel:rgb(255 255 255 / .14);
   --wall:
-    radial-gradient(58rem 40rem at 8% -10%, rgb(70 80 255 / .50), transparent 62%),
-    radial-gradient(50rem 36rem at 104% 6%, rgb(190 70 220 / .34), transparent 60%),
-    radial-gradient(46rem 34rem at 42% 115%, rgb(30 150 210 / .30), transparent 60%),
-    linear-gradient(160deg,#080a1c,#0d0b22 55%,#14091f);
+    radial-gradient(54rem 36rem at 8% -12%, rgb(70 80 130 / .20), transparent 62%),
+    linear-gradient(160deg,#08080a,#0d0d10);
 }
+:root[data-theme="vidro-escuro"] .glass{ -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); }
+:root[data-theme="vidro-escuro"] .side{ -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); }
+:root[data-theme="vidro-escuro"] .ctl{ -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
 /* apelidos usados pelo resto do app (e pelo Tailwind) */
 :root{
   --bg:var(--bg-app); --s1:var(--bg-card); --s2:var(--bg-elevated);
@@ -264,6 +267,7 @@ main table thead th{ font-weight:500; font-size:.76rem; color:rgb(var(--dim)); }
 .scroll-thin::-webkit-scrollbar-thumb{ background:rgb(var(--fg) / .2); }
 /* janelas (folhas), aviso e tela de senha */
 .bg-black\/40{ background:rgb(14 18 50 / .38) !important; -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); }
+:root[data-theme="vidro-escuro"] .bg-black\/40{ background:rgb(0 0 0 / .55) !important; }
 [role=dialog]{ border-radius:1.9rem !important; }
 #toast{ border-radius:9999px; padding:.7rem 1.2rem; }
 #lock{ background:rgb(var(--bg-app) / .28); -webkit-backdrop-filter:blur(40px) saturate(1.6); backdrop-filter:blur(40px) saturate(1.6); }
@@ -460,6 +464,7 @@ function migrar(s){
   const AG = g(s,'agenda',{}); g(AG,'saldoInicial',{}); g(AG,'compras',false); g(s.params,'impostoDia',20);
   const E = g(s,'extrato',{}); if(!Array.isArray(E.linhas)){ E.linhas = []; mudou = true; } if(!Array.isArray(E.arquivos)){ E.arquivos = []; mudou = true; } g(E,'regras',{});
   g(E,'conciliacoes',{}); if(!Array.isArray(E.recorrenciasIgnoradas)){ E.recorrenciasIgnoradas = []; mudou = true; }   // vínculos extrato × despesa; recorrências descartadas
+  if(!Array.isArray(s.dividas)){ s.dividas = []; mudou = true; }
   g(s,'fechamentos',{}); g(s,'limites',{});                                                                              // meses revisados; limite mensal por categoria
   return mudou;
 }
@@ -793,6 +798,7 @@ const TABS = [   // [chave, nome, ícone, grupo da barra lateral, mostra o mês 
   ['ajustes','Ajustes','sliders-horizontal','Lançamentos',false],
   ['compras','Compras','shopping-cart','Planejar',false],
   ['reserva','Reserva','piggy-bank','Planejar',false],
+  ['dividas','Dívidas','landmark','Planejar',true],
   ['extrato','Gastos','receipt-text','Dados',true],
   ['assistente','Assistente','sparkles','Dados',true],
   ['config','Configurações','settings','Sistema',false]
@@ -2341,7 +2347,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-05 i · Assistente: IA local (Ollama neste computador) que analisa orçamento, gastos e Pix';
+const APP_VERSAO = '2026-12-05 j · Dívidas (fora do orçamento, parcelamento vira despesa, progresso de quitação) e escuro Carvão';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
@@ -3287,6 +3293,279 @@ function viewExtrato(){
 }
 let buscaExtrato = '';
 
+/* ═════════════ Dívidas ═════════════
+   Dívidas que você JÁ tem (Serasa, SPC, cobranças antigas). Ficam FORA do orçamento: não entram em comprometimento, projeção nem agenda.
+   Ao escolher "Parcelamento", o app cria uma despesa PARCELADA ("Dívida · Credor", categoria Dívidas) e aí sim ela passa a contar no orçamento.
+   Fonte única: as parcelas pagas vêm do mesmo check de "Pagamentos do mês" (state.pagos); a dívida só guarda os pagamentos avulsos.
+   Progresso de quitação (0–100) = pago ÷ total das dívidas cadastradas. É um indicador do app, NÃO o score do Serasa ou do SPC.
+   Cada dívida tem uma "base" fixa (valor que você assumiu ao cadastrar ou fechar o acordo): juros que crescem não derrubam o número sozinhos. */
+const DIV_CAT = 'Dívidas', DIV_NEG = ['Nenhuma','Serasa','SPC','Serasa e SPC'];
+const isoHoje = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
+let divFiltro = 'todas';
+function divPlanoInfo(dv){
+  const p = dv.plano; if(!p) return null;
+  const d = state.despesas.find(x=>x.id===p.despesaId) || null;
+  const n = Math.max(1, Math.round(d ? (Number(d.parcelas)||p.parcelas) : p.parcelas));
+  const vp = round2(d ? num(d.valor) : num(p.valorParcela));
+  const s = mi(d ? d.inicio : p.inicio), dia = Math.round(num(d ? d.dia : p.dia)) || null;
+  const mh = nowMonth(), dh = new Date().getDate();
+  let pagas = 0, atras = 0, prox = null;
+  if(s!=null) for(let k=0; k<n; k++){
+    const m = s+k;
+    if(ehPago(p.despesaId, m)) pagas++;
+    else { if(prox==null) prox = m; if(m<mh || (m===mh && dia && dia<dh)) atras++; }
+  }
+  return { d, n, vp, s, e: s==null ? null : s+n-1, dia, pagas, atras, prox, pago: round2(pagas*vp) };
+}
+function divInfo(dv){
+  const pl = divPlanoInfo(dv), base = round2(num(dv.base));
+  const avulso = round2(sum(dv.pagamentos, x=>num(x.valor)));
+  const pago = round2(Math.min(base, avulso + (pl ? pl.pago : 0))), falta = round2(Math.max(0, base - pago));
+  const st = (base>0 && falta<=0.005) ? 'quitada' : pl ? 'parcelada' : dv.status==='negociando' ? 'negociando' : 'aberta';
+  return { pl, base, avulso, pago, falta, st };
+}
+function divResumo(){
+  let base = 0, pago = 0, mensal = 0, vpTotal = 0, fim = null, semPlano = 0, atras = 0;
+  for(const dv of state.dividas){
+    const I = divInfo(dv); base += I.base; pago += I.pago;
+    if(I.st==='aberta' || I.st==='negociando') semPlano++;
+    if(I.pl){ atras += I.pl.atras; if(I.st==='parcelada'){ vpTotal += I.pl.vp; if(I.pl.d && active(despSpan(I.pl.d), month)) mensal += valorMes(I.pl.d, month); if(I.pl.e!=null) fim = fim==null ? I.pl.e : Math.max(fim, I.pl.e); } }
+  }
+  base = round2(base); pago = round2(pago);
+  const score = base>0 ? Math.min(100, Math.floor(pago/base*100 + 1e-9)) : 100;
+  const faixa = score>=100 ? ['ok','Sem dívidas'] : score>=60 ? ['ok','Quase lá'] : score>=30 ? ['warn','Em recuperação'] : ['bad','Crítico'];
+  return { base, pago, falta: round2(Math.max(0, base-pago)), mensal: round2(mensal), vpTotal: round2(vpTotal), fim, semPlano, atras, score, tom: faixa[0], faixa: faixa[1] };
+}
+/* despesa apagada na aba Despesas: o plano é desfeito, as parcelas já pagas ficam registradas e a dívida volta para "Negociando" */
+function divSincroniza(){
+  let n = 0;
+  for(const dv of state.dividas){
+    const p = dv.plano; if(!p || state.despesas.some(x=>x.id===p.despesaId)) continue;
+    const pl = divPlanoInfo(dv);
+    if(pl.pago>0) dv.pagamentos.push({ id:uid(), data:isoHoje(), valor:pl.pago, tipo:'plano', nota:'Parcelas pagas do plano desfeito' });
+    dv.plano = null; dv.status = 'negociando'; n++;
+  }
+  if(n) save();
+  return n;
+}
+function divEncerraPlano(dv, nota){
+  const p = dv.plano; if(!p) return;
+  const pl = divPlanoInfo(dv);
+  if(pl.pago>0) dv.pagamentos.push({ id:uid(), data:isoHoje(), valor:pl.pago, tipo:'plano', nota });
+  state.despesas = state.despesas.filter(x=>x.id!==p.despesaId);
+  for(const k of Object.keys(state.pagos||{})){ state.pagos[k] = state.pagos[k].filter(i=>i!==p.despesaId); if(!state.pagos[k].length) delete state.pagos[k]; }
+  dv.plano = null;
+}
+const divSnap = () => JSON.stringify({ dividas:state.dividas, despesas:state.despesas, pagos:state.pagos, categorias:state.categorias });
+const divDesfaz = snap => () => { Object.assign(state, JSON.parse(snap)); save(); render(); };
+const divCatGarante = () => { if(!catNomes().includes(DIV_CAT)) state.categorias.push({ nome:DIV_CAT, subs:[] }); };
+function divCriarPlano(dv, o){
+  divEncerraPlano(dv, 'Parcelas pagas do plano anterior');
+  const antes = round2(sum(dv.pagamentos, x=>num(x.valor))), entrada = round2(o.entrada||0), vp = round2((o.total - entrada)/o.n);
+  divCatGarante();
+  const desp = { id:uid(), descricao:'Dívida · '+dv.credor, categoria:DIV_CAT, sub:'', tipo:'Parcelada', valor:vp, inicio:o.inicio, parcelas:o.n, fim:'', dia:o.dia||null, dividaId:dv.id };
+  state.despesas.push(desp);
+  if(entrada>0) dv.pagamentos.push({ id:uid(), data:isoHoje(), valor:entrada, tipo:'entrada', nota:'Entrada do acordo' });
+  dv.base = round2(antes + entrada + vp*o.n);
+  dv.plano = { tipo:'parcelamento', total:o.total, entrada, parcelas:o.n, valorParcela:vp, inicio:o.inicio, dia:o.dia||null, despesaId:desp.id };
+  dv.status = 'parcelada';
+  return { vp, desp };
+}
+function divAvista(dv, valor, data, lancar){
+  divEncerraPlano(dv, 'Parcelas pagas do plano anterior');
+  const antes = round2(sum(dv.pagamentos, x=>num(x.valor)));
+  dv.pagamentos.push({ id:uid(), data, valor, tipo:'avista', nota:'Pago à vista' });
+  dv.base = round2(antes + valor); dv.status = 'aberta';
+  if(lancar){ divCatGarante(); state.despesas.push({ id:uid(), descricao:'Dívida · '+dv.credor+' (à vista)', categoria:DIV_CAT, sub:'', tipo:'Única', valor, inicio:data.slice(0,7), parcelas:null, fim:'', dia:Math.round(num(data.slice(8,10)))||null, dividaId:dv.id }); }
+}
+const divCampo = (lbl, el, dica) => h('label','block', h('span','block text-xs text-mut mb-1.5 font-medium',lbl), el, dica?h('span','block text-[0.68rem] text-dim mt-1',dica):null);
+const divInp = (tipo, v, extra={}) => h('input','fld',{type:tipo, value:v==null?'':v, ...extra});
+
+function modalDivida(dv){
+  const novo = !dv, I = dv ? divInfo(dv) : null, travado = !!(dv && (dv.plano || I.st==='quitada'));
+  const fCred = divInp('text', dv?dv.credor:'', {placeholder:'Ex.: Banco, loja, operadora'});
+  const fDesc = divInp('text', dv?dv.descricao:'', {placeholder:'Ex.: Cartão, crediário, plano de celular (opcional)'});
+  const fNeg = h('select','fld', DIV_NEG.map(x=>h('option',{value:x},x))); fNeg.value = dv ? dv.neg : 'Nenhuma';
+  const fNegDe = divInp('month', dv?dv.negDe:'');
+  const fOrig = divInp('number', dv&&dv.original?dv.original:'', {step:'0.01', inputmode:'decimal', placeholder:'opcional'});
+  const fVal = divInp('number', dv ? (I.falta||'') : '', {step:'0.01', inputmode:'decimal', placeholder:'0,00', disabled:travado});
+  const fObs = divInp('text', dv?dv.obs:'', {placeholder:'opcional'});
+  const err = h('p','text-sm text-coral min-h-[1.25rem]',{role:'alert'});
+  const salvar = e => {
+    e.preventDefault(); err.textContent = '';
+    if(!fCred.value.trim()) return err.textContent = 'Informe o credor.';
+    const v = Number(fVal.value);
+    if(!travado && !(v>0)) return err.textContent = 'Informe quanto você deve hoje.';
+    const o = { credor:fCred.value.trim(), descricao:fDesc.value.trim(), neg:fNeg.value, negDe:fNeg.value==='Nenhuma' ? '' : fNegDe.value, original:fOrig.value===''?0:Math.max(0,Number(fOrig.value)), obs:fObs.value.trim() };
+    if(novo){ state.dividas.push({ id:uid(), ...o, base:round2(v), status:'aberta', pagamentos:[], plano:null }); toast('Dívida registrada. Ela fica fora do orçamento até você planejar o pagamento.'); }
+    else { Object.assign(dv, o); if(!travado) dv.base = round2(I.avulso + v); if(dv.plano) state.despesas.forEach(d=>{ if(d.id===dv.plano.despesaId) d.descricao = 'Dívida · '+dv.credor; }); toast('Dívida atualizada.'); }
+    save(); closeModal(); render();
+  };
+  openModal([novo?'Nova dívida':'Editar dívida','max-w-xl'],
+    h('form','space-y-3.5',{onsubmit:salvar},
+      h('div','grid sm:grid-cols-2 gap-3.5',
+        divCampo('Credor', fCred), divCampo('Descrição', fDesc),
+        divCampo('Negativada em', fNeg), divCampo('Desde (mês)', fNegDe, 'Opcional. Ajuda a lembrar dos 5 anos.'),
+        divCampo('Valor original (R$)', fOrig, 'Opcional.'),
+        divCampo(novo ? 'Quanto você deve hoje (R$)' : 'Quanto falta pagar (R$)', fVal, travado ? 'Com plano ou quitada, o valor muda pelo plano de pagamento.' : 'Com juros e multa, como o credor informou.')),
+      divCampo('Observação', fObs), err,
+      h('div','flex gap-2 justify-end pt-1', h('button','btn',{type:'button',onclick:closeModal},'Cancelar'), h('button','btn btn-primary',{type:'submit'}, novo?'Registrar dívida':'Salvar'))));
+}
+
+function modalPlanejar(dv){
+  const I0 = divInfo(dv), rest = I0.falta || I0.base, tinhaPlano = !!dv.plano;
+  let op = 'parcelamento';
+  const fTotal = divInp('number', rest, {step:'0.01', inputmode:'decimal', min:'0'}), fEntr = divInp('number', 0, {step:'0.01', inputmode:'decimal', min:'0'});
+  const fN = divInp('number', dv.plano ? dv.plano.parcelas : 6, {min:'1', max:'120', step:'1'}), fDia = divInp('number', dv.plano && dv.plano.dia ? dv.plano.dia : 10, {min:'1', max:'31', step:'1'});
+  const fIni = divInp('month', miStr(Math.max(month, nowMonth()) + 1));
+  const fAv = divInp('number', rest, {step:'0.01', inputmode:'decimal', min:'0'}), fAvData = divInp('date', isoHoje()), chkLanca = h('input',{type:'checkbox',class:'mr-2 align-middle'});
+  const fPg = divInp('number', '', {step:'0.01', inputmode:'decimal', min:'0', placeholder:'0,00'}), fPgData = divInp('date', isoHoje());
+  const err = h('p','text-sm text-coral min-h-[1.25rem]',{role:'alert'}), prev = h('div','mt-3 rounded-xl border border-hair bg-fg/[0.04] p-3 text-[0.78rem] leading-snug');
+  const setPrev = (...k) => prev.replaceChildren(...k.flat(Infinity).filter(x=>x!=null && x!==false));
+  const calcPrev = () => {
+    err.textContent = '';
+    if(op==='parcelamento'){
+      const T = Number(fTotal.value), E = Number(fEntr.value)||0, n = Math.round(Number(fN.value)), m0 = mi(fIni.value);
+      if(!(T>0) || !(n>=1) || m0==null || E<0 || E>=T){ setPrev(h('span','text-dim','Preencha o total, a entrada (menor que o total), as parcelas e o mês da primeira parcela.')); return null; }
+      const vp = round2((T-E)/n), mFim = m0+n-1, S0 = summary(m0), exist = dv.plano ? divPlanoInfo(dv) : null, ja = exist && exist.d ? valorMes(exist.d, m0) : 0;
+      const p0 = S0.receita>0 ? (S0.comprometido - ja)/S0.receita : null, p1 = S0.receita>0 ? (S0.comprometido - ja + vp)/S0.receita : null;
+      setPrev(h('b','text-fg',`${n} parcelas de ${brl(vp)}`), `, de ${fmtMes(m0)} a ${fmtMes(mFim)}.`, h('br'),
+        h('span','text-mut','Entram em ', h('b','text-fg','Despesas'), ` como "Dívida · ${dv.credor}" (categoria Dívidas) e passam a contar no orçamento a partir de ${fmtMes(m0)}`, p0!=null ? `: o comprometimento daquele mês sobe de ${pct(p0)} para ${pct(p1)}.` : '.'),
+        E>0 ? h('div','text-mut mt-1',`A entrada de ${brl(E)} é registrada como paga hoje.`) : null,
+        m0<=nowMonth() ? h('div','text-amber mt-1','Há parcelas em meses que já passaram: elas não ficam pagas sozinhas. Marque em Pagamentos do mês.') : null,
+        tinhaPlano ? h('div','text-amber mt-1','Isto encerra o plano atual: as parcelas já pagas continuam registradas e a despesa antiga é removida.') : null);
+      return { T, E, n, m0, vp };
+    }
+    if(op==='avista'){ const v = Number(fAv.value); setPrev(v>0 ? ['Quita a dívida com ', h('b','text-fg',brl(v)), '. ', h('span','text-mut','Não entra no orçamento, a menos que você marque a opção acima.')] : h('span','text-dim','Informe o valor pago.')); return v>0 ? { v } : null; }
+    if(op==='avulso'){ const v = Number(fPg.value); setPrev(v>0 ? ['Registra ', h('b','text-fg',brl(v)), ' pagos. A dívida continua em aberto, com menos saldo.'] : h('span','text-dim','Informe o valor pago.')); return v>0 ? { v } : null; }
+    setPrev(h('span','text-mut', tinhaPlano ? 'Desfaz o plano atual (a despesa é removida; o que já foi pago fica registrado) e volta a "Negociando".' : 'Guarda a dívida como "em negociação". Continua fora do orçamento.')); return {};
+  };
+  [fTotal,fEntr,fN,fDia,fIni,fAv,fPg,chkLanca].forEach(el=>el.addEventListener('input',calcPrev));
+  const confirmar = () => {
+    const r = calcPrev(); if(!r){ err.textContent = 'Confira os campos.'; return; }
+    const snap = divSnap();
+    if(op==='parcelamento'){ const { vp } = divCriarPlano(dv, { total:r.T, entrada:r.E, n:r.n, inicio:miStr(r.m0), dia:Math.min(31,Math.max(1,Math.round(Number(fDia.value))||10)) }); toast(`Parcelamento criado: ${r.n}× ${brl(vp)} entram em Despesas.`, 'Desfazer', divDesfaz(snap)); }
+    else if(op==='avista'){ if(!fAvData.value) return err.textContent = 'Informe a data.'; divAvista(dv, r.v, fAvData.value, chkLanca.checked); toast('Dívida quitada à vista.', 'Desfazer', divDesfaz(snap)); }
+    else if(op==='avulso'){ if(!fPgData.value) return err.textContent = 'Informe a data.'; dv.pagamentos.push({ id:uid(), data:fPgData.value, valor:r.v, tipo:'avulso', nota:'Pagamento avulso' }); toast('Pagamento registrado.', 'Desfazer', divDesfaz(snap)); }
+    else { divEncerraPlano(dv, 'Parcelas pagas do plano desfeito'); dv.status = 'negociando'; toast('Dívida em negociação.', 'Desfazer', divDesfaz(snap)); }
+    save(); closeModal(); render();
+  };
+  const OPS = [['parcelamento','calendar-range','Parcelamento','Vira despesa parcelada e entra no orçamento.'], ['avista','badge-check','À vista','Quita agora. Não entra no orçamento.'], ['avulso','coins','Pagamento avulso','Registra um valor parcial, sem plano.'], ['negociando','messages-square','Ainda negociando','Guarda como "em negociação".']];
+  modalVivo('Planejar pagamento · '+dv.credor, 'max-w-xl', redraw => [
+    h('p','text-sm text-mut mb-3', I0.st==='quitada' ? 'Esta dívida já está quitada.' : `Faltam ${brl(I0.falta)}. Como você quer pagar?`),
+    h('div','grid grid-cols-2 gap-2 mb-4', OPS.map(([k,icone,nome,dica])=>
+      h('button',`text-left rounded-xl p-3 ring-1 transition ${op===k?'ring-2 ring-[rgb(var(--indigo))] bg-fg/[0.07]':'ring-fg/10 bg-fg/[0.03] hover:bg-fg/[0.06]'}`,{type:'button',role:'radio','aria-checked':String(op===k),onclick:()=>{ op = k; redraw(); }},
+        h('div','font-semibold text-[0.85rem] flex items-center gap-1.5', ic(icone,'w-4 h-4'), nome), h('div','text-[0.7rem] text-mut mt-1 leading-snug', dica)))),
+    op==='parcelamento' ? h('div','grid grid-cols-2 gap-3', divCampo('Valor negociado (total, R$)', fTotal), divCampo('Entrada (R$, opcional)', fEntr, 'Registrada como paga hoje.'), divCampo('Nº de parcelas', fN), divCampo('Dia do vencimento', fDia), h('div','col-span-2', divCampo('Primeira parcela em', fIni))) : null,
+    op==='avista' ? h('div','grid grid-cols-2 gap-3', divCampo('Valor pago (R$)', fAv), divCampo('Data', fAvData), h('label','col-span-2 text-[0.78rem] text-mut', chkLanca, 'Lançar também em Despesas (pagamento único no mês)')) : null,
+    op==='avulso' ? h('div','grid grid-cols-2 gap-3', divCampo('Valor pago (R$)', fPg), divCampo('Data', fPgData)) : null,
+    prev, err,
+    dv.pagamentos.length ? h('div','mt-3 text-[0.72rem] text-dim', h('div','font-medium text-mut mb-1','Pagamentos registrados'),
+      ...dv.pagamentos.slice().sort((a,b)=>a.data<b.data?1:-1).map(x=>h('div','flex items-center justify-between gap-2 py-0.5', h('span','',`${dataBR(x.data).slice(0,5)} · ${x.nota||x.tipo}`), h('span','flex items-center gap-1.5', h('span','num pv',brl(x.valor)),
+        h('button','ibtn !w-6 !h-6 hover:!text-coral',{type:'button',title:'Remover este pagamento','aria-label':'Remover este pagamento',onclick:()=>{ const snap = divSnap(); dv.pagamentos = dv.pagamentos.filter(y=>y!==x); save(); closeModal(); render(); toast('Pagamento removido.','Desfazer',divDesfaz(snap)); }}, ic('x','w-3 h-3')))))) : null,
+    h('div','flex justify-end gap-2 mt-4', h('button','btn',{type:'button',onclick:closeModal},'Cancelar'),
+      h('button','btn btn-primary',{type:'button',onclick:confirmar}, ic('check','w-4 h-4'), op==='parcelamento' ? (tinhaPlano?'Trocar plano':'Criar parcelamento') : op==='avista' ? 'Quitar' : op==='avulso' ? 'Registrar pagamento' : 'Salvar'))
+  ]);
+  calcPrev();
+}
+
+function divGauge(R){
+  const T = TONE[R.tom], SIZE = 232, c = SIZE/2, r = 88, sw = 14, C = 2*Math.PI*r, L = C*0.75, p = R.score/100;
+  const gid = 'dg'+Math.random().toString(36).slice(2,6), rot = `rotate(135 ${c} ${c})`;
+  const svg = sv('svg',{viewBox:`0 6 ${SIZE} 196`,class:'w-full h-full',preserveAspectRatio:'xMidYMid meet',role:'img','aria-label':`Progresso de quitação: ${R.score} de 100`});
+  svg.append(sv('defs',{}, sv('linearGradient',{id:gid,x1:'0',y1:'1',x2:'1',y2:'0'}, sv('stop',{offset:'0%',style:`stop-color:rgb(var(${T.a}))`}), sv('stop',{offset:'100%',style:`stop-color:rgb(var(${T.b}))`}))));
+  svg.append(sv('circle',{cx:c,cy:c,r,fill:'none','stroke-width':sw,'stroke-linecap':'round',style:'stroke:rgb(var(--fg) / .08)','stroke-dasharray':`${L} ${C}`,transform:rot}));
+  if(p>0) svg.append(sv('circle',{cx:c,cy:c,r,fill:'none',stroke:`url(#${gid})`,'stroke-width':sw,'stroke-linecap':'round','stroke-dasharray':`${L*p} ${C}`,transform:rot}));
+  svg.append(sv('text',{x:c,y:c+16,'text-anchor':'middle',style:'font-size:58px;font-weight:600;fill:rgb(var(--fg));letter-spacing:-.03em;font-variant-numeric:tabular-nums'}, String(R.score)),
+    sv('text',{x:c,y:c+38,'text-anchor':'middle',style:'font-size:12px;fill:rgb(var(--mut))'}, 'de 100'));
+  return svg;
+}
+const divDataProx = pl => { if(pl.prox==null) return ''; const dd = pl.dia ? String(pl.dia).padStart(2,'0')+'/' : ''; return dd + String(pl.prox%12+1).padStart(2,'0') + '/' + Math.floor(pl.prox/12); };
+function divCard(dv){
+  const I = divInfo(dv), pl = I.pl, quit = I.st==='quitada', neg = dv.neg && dv.neg!=='Nenhuma';
+  const stChip = quit ? ['bg-mint/10 text-mint ring-mint/25','Quitada'] : I.st==='parcelada' ? ['bg-fg/[0.06] ring-fg/10 text-mut',`Parcelado · ${pl.n}× ${brl(pl.vp)}`] : I.st==='negociando' ? ['bg-amber/10 text-amber ring-amber/25','Negociando'] : ['bg-amber/10 text-amber ring-amber/25','Sem plano ainda'];
+  const cincoAnos = neg && !quit && mi(dv.negDe)!=null && mi(dv.negDe) <= nowMonth()-60;
+  const w = I.base>0 ? Math.min(100, I.pago/I.base*100) : 0;
+  const info = [dv.descricao, dv.original>0 ? 'original '+brl(dv.original) : '', 'total '+brl(I.base)].filter(Boolean);
+  const rodape = quit ? (neg ? 'Confirme com o credor a baixa da negativação no Serasa/SPC.' : 'Dívida quitada.')
+    : pl ? [pl.atras ? h('span','text-coral font-semibold',`${pl.atras} parcela${pl.atras>1?'s':''} atrasada${pl.atras>1?'s':''}`) : null, pl.atras ? ' · ' : '', pl.prox!=null ? ['próxima ', h('b','text-fg',divDataProx(pl)), ' · aparece em Despesas como "Dívida · '+dv.credor+'"'] : 'todas as parcelas pagas']
+    : 'Fora do orçamento até você escolher como pagar.';
+  return h('div',`rounded-xl px-3.5 py-3 ring-1 ${I.st==='aberta'?'ring-amber/30 bg-amber/[0.05]':'ring-fg/10 bg-fg/[0.03]'} ${quit?'opacity-70':''} shrink-0`,
+    h('div','flex items-start justify-between gap-3',
+      h('div','min-w-0',
+        h('div','flex items-center gap-2 flex-wrap', h('span','font-semibold text-[0.9rem]',dv.credor),
+          neg ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-coral/10 text-coral ring-coral/25',dv.neg) : null,
+          cincoAnos ? h('span','text-[0.64rem] text-dim',{title:'O CDC (art. 43, § 1º) limita a 5 anos o período de informações negativas nos cadastros. Isso não faz a dívida deixar de existir.'},'negativada há mais de 5 anos: confira se ainda consta') : null),
+        h('div','text-[0.72rem] text-dim mt-0.5', ...info.flatMap((x,i)=>i?[' · ',x]:[x]))),
+      h('span',`rounded-full px-2.5 py-1 text-[0.7rem] font-semibold ring-1 whitespace-nowrap ${stChip[0]}`,stChip[1])),
+    h('div','mt-2.5 flex items-center gap-3', h('div','track flex-1', h('div','fill',{style:`width:${w}%;background:linear-gradient(90deg, rgb(var(--mint) / .55), rgb(var(--mint)))`})),
+      h('span','num text-[0.76rem] text-mut whitespace-nowrap', pl ? `${pl.pagas} de ${pl.n} · ` : '', h('span','pv',brl(I.pago)), ' pagos de ', h('span','pv',brl(I.base)))),
+    h('div','mt-2 flex items-center justify-between gap-3 text-[0.72rem] text-mut flex-wrap',
+      h('span','min-w-0',...[rodape].flat()),
+      h('span','flex items-center gap-1.5 shrink-0',
+        pl && pl.prox!=null && pl.d ? h('button','btn !h-7 !text-[0.74rem]',{type:'button',title:'Marcar a próxima parcela como paga (o mesmo check de Pagamentos do mês)',onclick:()=>marcaPago(dv.plano.despesaId, pl.prox, true)}, ic('check','w-3.5 h-3.5'), 'Marcar '+fmtMesCurto(pl.prox)+' paga') : null,
+        quit ? h('button','btn !h-7 !text-[0.74rem]',{type:'button',onclick:()=>modalPlanejar(dv)},'Pagamentos') : h('button',`btn ${pl?'':'btn-primary'} !h-7 !text-[0.74rem]`,{type:'button',onclick:()=>modalPlanejar(dv)}, pl ? 'Ver plano' : 'Planejar pagamento'),
+        h('button','ibtn',{type:'button',title:'Editar dívida','aria-label':'Editar dívida',onclick:()=>modalDivida(dv)}, ic('pencil','w-3.5 h-3.5')),
+        h('button','ibtn hover:!text-coral',{type:'button',title:'Excluir dívida','aria-label':'Excluir dívida',onclick:()=>{
+          if(!confirm(`Excluir a dívida "${dv.credor}"${dv.plano?' e a despesa do parcelamento':''}?`)) return;
+          const snap = divSnap(); if(dv.plano) divEncerraPlano(dv,''); state.dividas = state.dividas.filter(x=>x!==dv); save(); render(); toast('Dívida excluída.','Desfazer',divDesfaz(snap));
+        }}, ic('trash-2','w-3.5 h-3.5')))));
+}
+function divRecentes(){
+  const out = [];
+  for(const dv of state.dividas){
+    for(const x of dv.pagamentos) out.push({ k:(mi((x.data||'').slice(0,7))||0)*100 + (Number((x.data||'').slice(8,10))||0), nome:dv.credor, det:`${x.tipo==='avista'?'à vista':x.tipo==='entrada'?'entrada':x.tipo==='plano'?'plano anterior':'pagamento'} · ${dataBR(x.data).slice(0,5)}`, v:num(x.valor) });
+    const pl = divPlanoInfo(dv);
+    if(pl && pl.s!=null) for(let i=0;i<pl.n;i++) if(ehPago(dv.plano.despesaId, pl.s+i)) out.push({ k:(pl.s+i)*100 + (pl.dia||0), nome:dv.credor, det:`parcela ${i+1}/${pl.n} · ${fmtMesCurto(pl.s+i)}`, v:pl.vp });
+  }
+  return out.sort((a,b)=>b.k-a.k).slice(0,8);
+}
+function viewDividas(){
+  const desfeitos = divSincroniza(); if(desfeitos) setTimeout(()=>toast('Uma despesa de parcelamento foi apagada: a dívida voltou para "Negociando" (o que já foi pago continua registrado).'), 400);
+  const R = divResumo(), L = state.dividas;
+  const lista = L.filter(dv=>{ const st = divInfo(dv).st; return divFiltro==='todas' || (divFiltro==='abertas' ? st!=='quitada' : st==='quitada'); })
+    .sort((a,b)=>{ const sa = divInfo(a), sb = divInfo(b); return (sa.st==='quitada')-(sb.st==='quitada') || sb.falta-sa.falta; });
+  const filtro = h('div','ctl',{role:'radiogroup','aria-label':'Filtrar dívidas'}, [['todas','Todas'],['abertas','Em aberto'],['quitadas','Quitadas']].map(([k,l])=>
+    h('button','esc !h-6 !px-2 !text-[0.7rem]',{type:'button',role:'radio','aria-checked':String(divFiltro===k),onclick:()=>{ if(divFiltro!==k){ divFiltro = k; render(); } }}, l)));
+  const cab = h('div','flex flex-wrap items-end justify-between gap-3 shrink-0',
+    h('div','max-w-[70ch]', h('div','flex items-center gap-2 text-lg font-semibold tracking-tight', ic('landmark','w-5 h-5 text-mut'),'Dívidas'),
+      h('p','text-sm text-mut mt-1','Dívidas que você já tem (Serasa, SPC, cobranças antigas). Ficam fora do orçamento até você escolher parcelar: aí as parcelas entram em Despesas.')),
+    h('button','btn btn-primary',{type:'button',onclick:()=>modalDivida(null)}, ic('plus','w-4 h-4'),'Nova dívida'));
+  const kpi = (lbl, val, sub, cls='') => h('div','min-w-0', h('div','eyebrow !text-[0.62rem]',lbl), h('div',`num text-[1.15rem] font-semibold mt-1 truncate ${cls}`,val), h('div','text-[0.68rem] text-dim truncate',sub));
+  const topo = h('div','grid grid-cols-1 xl:grid-cols-[22rem_minmax(0,1fr)] gap-4 shrink-0',
+    h('section','glass rounded-2xl p-4 flex items-center gap-4',
+      h('div','w-40 h-36 shrink-0', divGauge(R)),
+      h('div','min-w-0', h('div','eyebrow !text-[0.62rem]','Progresso de quitação'), h('div','mt-1.5', pill(R.tom, R.faixa)),
+        h('p','text-[0.72rem] text-dim leading-snug mt-2', L.length ? [h('span','pv',brl(R.pago)), ' pagos de ', h('span','pv',brl(R.base)), '. Indicador do app: ', h('b','text-mut','não é o score do Serasa ou do SPC'), '.'] : 'Sem dívidas cadastradas. Indicador do app, não é o score do Serasa ou do SPC.'))),
+    h('section','glass rounded-2xl p-4 grid grid-cols-2 lg:grid-cols-5 gap-3 items-center',
+      kpi('Total (base)', brl(R.base), `${L.length} ${L.length===1?'dívida':'dívidas'}`), kpi('Já pago', brl(R.pago), R.base>0?`${Math.floor(R.pago/R.base*100)}% do total`:'—','text-mint'),
+      kpi('Falta pagar', brl(R.falta), R.semPlano ? `inclui ${R.semPlano} sem acordo` : 'todas com acordo'),
+      kpi('Parcelas no orçamento', brl(R.mensal)+'/mês', `em ${fmtMesCurto(month)} · já em Despesas`), kpi('Parcelas acabam', R.fim!=null ? fmtMes(R.fim) : '—', R.fim!=null && R.vpTotal>0 ? `libera ${brl(R.vpTotal)}/mês` : 'sem parcelamento')));
+  const vazio = h('div','flex-1 grid place-items-center text-center p-6', h('div','max-w-sm',
+    h('span','chip chip-gray mx-auto !w-11 !h-11 !rounded-2xl mb-3', ic('landmark','!w-5 !h-5')),
+    h('div','font-semibold text-[0.95rem]', L.length ? 'Nenhuma dívida neste filtro' : 'Nenhuma dívida registrada'),
+    h('p','text-sm text-mut mt-1', L.length ? 'Troque o filtro acima.' : 'Registre o que você deve (Serasa, SPC, dívidas antigas) para acompanhar os pagamentos. Nada disso entra no orçamento até você parcelar.'),
+    L.length ? null : h('div','mt-4', h('button','btn btn-primary',{type:'button',onclick:()=>modalDivida(null)}, ic('plus','w-4 h-4'),'Registrar dívida'))));
+  const principal = h('section','glass rounded-2xl p-4 flex flex-col min-h-0 overflow-hidden', cardTitle('list','Suas dívidas', filtro),
+    lista.length ? h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-2.5 fade-b', lista.map(divCard)) : vazio);
+  const linha = (a, b, cls='') => h('div','flex items-center justify-between gap-2', h('span','text-mut',a), h('b',`num ${cls}`,b));
+  const rec = divRecentes();
+  const lateral = h('aside','flex flex-col gap-4 min-h-0 xl:overflow-y-auto scroll-thin',
+    h('section','glass rounded-2xl p-4 shrink-0', cardTitle('calendar-clock','Quando fico livre'),
+      h('div','flex flex-col gap-2 text-[0.78rem]',
+        linha('Parcelas atuais acabam', R.fim!=null ? fmtMes(R.fim) : '—'),
+        linha('Todas as dívidas quitadas', R.semPlano ? 'falta definir' : R.fim!=null ? fmtMes(R.fim) : L.length ? 'já quitadas' : '—'),
+        linha('Compromisso mensal ('+fmtMesCurto(month)+')', brl(R.mensal)),
+        R.fim!=null ? linha('Depois de '+fmtMes(R.fim), brl(0), 'text-mint') : null),
+      R.semPlano ? h('p','text-[0.66rem] text-dim leading-snug mt-2.5', `${R.semPlano} ${R.semPlano===1?'dívida ainda está':'dívidas ainda estão'} sem acordo e não entram nessa data.`) : null),
+    h('section','glass rounded-2xl p-4 shrink-0', cardTitle('receipt-text','Pagamentos recentes'),
+      rec.length ? h('div','flex flex-col gap-2 text-[0.78rem]', rec.map(x=>h('div','flex items-center justify-between gap-2', h('span','min-w-0 truncate', h('b','text-fg',x.nome), h('span','text-dim',' · '+x.det)), h('span','num text-mint shrink-0 pv',brl(x.v)))))
+        : h('p','text-[0.78rem] text-dim','Nenhum pagamento ainda.'),
+      h('p','text-[0.66rem] text-dim leading-snug mt-3','As parcelas aparecem aqui quando você marca como pagas em ', h('b','text-mut','Pagamentos do mês'), ' (ou no botão da dívida).')));
+  return h('div','flex flex-col gap-4 xl:h-full min-h-0 fade-in', cab, topo,
+    h('div','grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_21rem] gap-4 xl:flex-1 min-h-0 [&>*]:min-w-0', principal, lateral));
+}
+
 /* ═════════════ Assistente (IA local) ═════════════
    Roda só neste computador: conversa com o Ollama em 127.0.0.1 (nada vai para a internet). O assistente NÃO recebe o extrato inteiro: recebe um resumo
    calculado aqui pelo app (totais, categorias, estabelecimentos, Pix). O botão "Ver o que ela recebe" mostra o texto exato. A conversa fica só na tela. */
@@ -3312,6 +3591,7 @@ function contextoIA(){
   if(maiores.length) L.push('Maiores contas do mês: '+maiores.join('; ')+'.');
   const prox = []; for(let i=1;i<=5;i++){ const s = summary(m+i); prox.push(`${fmtMesCurto(m+i)}: ${R(s.comprometido)} comprometido de ${R(s.receita)} (${s.p==null?'—':pct(s.p)})`); }
   L.push('Próximos meses: '+prox.join('; ')+'.');
+  if(state.dividas.length){ const D = divResumo(); L.push(`DÍVIDAS (fora do orçamento até virarem parcelamento): progresso de quitação ${D.score}/100 (pago ${R(D.pago)} de ${R(D.base)}); falta ${R(D.falta)}. `+state.dividas.map(dv=>{ const I = divInfo(dv); return `${dv.credor}${dv.neg&&dv.neg!=='Nenhuma'?' ('+dv.neg+')':''}: ${I.st}, falta ${R(I.falta)}${I.pl?`, parcela ${R(I.pl.vp)} (${I.pl.pagas}/${I.pl.n} pagas)`:''}`; }).join('; ')+'.'); }
   const E = state.extrato.linhas;
   if(!E.length){ L.push('EXTRATO: nenhum extrato importado ainda (sem dados de gastos reais, estabelecimentos ou Pix).'); return L.join('\n'); }
   const a = m-2, ls = gastosEntre(a, m), tot = round2(sum(ls, gastoDe));
@@ -3457,7 +3737,7 @@ function render(){
       onclick:()=>{ if(escopo!==k){ escopo = k; lsSet('cf-escopo',k); render(); } }}, l)));
   bkAtualizaUI(); atualizaLembretes();
   $('#view').replaceChildren(tab==='painel'?viewPainel(): tab==='projecao'?viewProjecao(): tab==='agenda'?viewAgenda(): tab==='receitas'?viewReceitas(): tab==='config'?viewConfig()
-    : tab==='compras'?viewCompras(): tab==='reserva'?viewReserva(): tab==='extrato'?viewExtrato(): tab==='assistente'?viewAssistente(): viewTable(tab));
+    : tab==='compras'?viewCompras(): tab==='reserva'?viewReserva(): tab==='extrato'?viewExtrato(): tab==='assistente'?viewAssistente(): tab==='dividas'?viewDividas(): viewTable(tab));
   if(!animarEntrada){ const raiz = $('#view').firstElementChild; if(raiz) raiz.classList.remove('fade-in'); }
   animarEntrada = false;
   icons();
