@@ -342,10 +342,7 @@ tr.rowh:focus-within{ background:var(--fill); }</style>
         <button id="privBtn" type="button" class="ctl !p-0 !w-[2.3rem] !h-[2.3rem] justify-center cursor-pointer" aria-pressed="false" title="Ocultar valores (Ctrl+Shift+P)" aria-label="Ocultar valores"><i data-lucide="eye" class="w-4 h-4"></i></button>
         <div class="ctl" role="group" aria-label="Mês de referência">
           <button id="prev" type="button" class="ibtn" aria-label="Mês anterior"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
-          <label class="relative px-2 min-w-[8.5rem] text-center text-sm font-medium cursor-pointer select-none">
-            <span id="mesLabel"></span>
-            <input id="mes" type="month" aria-label="Escolher mês" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
-          </label>
+          <button id="mesBtn" type="button" class="self-stretch px-2 min-w-[8.5rem] text-center text-sm font-medium cursor-pointer select-none rounded-lg hover:bg-fg/[0.06]" aria-haspopup="dialog" aria-expanded="false" title="Escolher mês e ano"><span id="mesLabel"></span></button>
           <button id="next" type="button" class="ibtn" aria-label="Próximo mês"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
         </div>
         <button id="hoje" type="button" class="btn hidden md:inline-flex">Hoje</button>
@@ -2348,7 +2345,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-05 l · Dívidas: titular Pessoal ou Empresa';
+const APP_VERSAO = '2026-12-05 m · Seletor de mês/ano, esfera do tributo nas dívidas';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
@@ -3305,6 +3302,38 @@ const isoHoje = () => { const d = new Date(); return `${d.getFullYear()}-${Strin
 let divFiltro = 'todas';
 /* Titular: dívida PESSOAL ou da EMPRESA. A da empresa gera despesa na categoria Empresa / Profissional (sub "Dívidas"), então o filtro Pessoal/Empresa do Painel já a separa. */
 const divTit = dv => dv.titular==='Empresa' ? 'Empresa' : 'Pessoal';
+/* Catálogo embutido (sem internet): tributos e cobranças comuns de PJ/MEI → esfera e órgão. Sugestão pelo nome; o usuário confere na guia. */
+const DIV_ORGAOS = [
+  { n:'DAS-MEI', a:['das mei','simei','dasn simei'], e:'Federal', o:'Receita Federal', emp:1, nota:'Guia mensal do MEI. O ICMS/ISS embutido é repassado a estado/município, mas a cobrança e o parcelamento são da Receita Federal.' },
+  { n:'DAS (Simples Nacional)', a:['das','pgdas','simples nacional'], e:'Federal', o:'Receita Federal', emp:1, nota:'Guia única do Simples Nacional: reúne tributos federais, ICMS (estado) e ISS (município), mas é cobrada e parcelada pela Receita Federal.' },
+  { n:'DARF (IRPJ, CSLL, PIS, Cofins)', a:['darf','irpj','csll','pis','cofins','pis cofins'], e:'Federal', o:'Receita Federal', emp:1, nota:'Tributos federais sobre a empresa.' },
+  { n:'IRPF (imposto de renda)', a:['irpf','imposto de renda'], e:'Federal', o:'Receita Federal', nota:'Imposto de renda da pessoa física.' },
+  { n:'INSS / GPS', a:['inss','gps','previdencia'], e:'Federal', o:'Receita Federal (contribuição previdenciária)', emp:1, nota:'Contribuição previdenciária.' },
+  { n:'FGTS', a:['fgts'], e:'Federal', o:'Caixa Econômica Federal (agente operador do FGTS)', emp:1, nota:'Depósitos em atraso também podem ser inscritos na dívida ativa pela PGFN.' },
+  { n:'Dívida ativa da União (PGFN)', a:['pgfn','divida ativa da uniao','divida ativa uniao'], e:'Federal', o:'PGFN (Procuradoria-Geral da Fazenda Nacional)', nota:'Dívidas federais já inscritas para cobrança.' },
+  { n:'Multa por atraso de declaração', a:['multa declaracao','multa dasn','multa ecf','multa dctf'], e:'Federal', o:'Receita Federal', emp:1, nota:'Multas por entregar declarações (DASN-SIMEI, ECF, DCTF…) fora do prazo.' },
+  { n:'Anuidade de conselho (CRC, CREA, CAU…)', a:['anuidade','crc','crea','cau'], e:'Federal', o:'Conselho profissional (autarquia federal)', nota:'Conselhos de fiscalização profissional.' },
+  { n:'ICMS', a:['icms'], e:'Estadual', o:'Secretaria da Fazenda do estado (Sefaz)', emp:1, nota:'Imposto sobre circulação de mercadorias (e alguns serviços).' },
+  { n:'IPVA', a:['ipva'], e:'Estadual', o:'Secretaria da Fazenda do estado (Sefaz)', nota:'Imposto sobre veículos.' },
+  { n:'ITCMD', a:['itcmd'], e:'Estadual', o:'Secretaria da Fazenda do estado (Sefaz)', nota:'Imposto sobre herança e doação.' },
+  { n:'Taxa da Junta Comercial', a:['junta comercial','jucesp','jucemg','jucerja'], e:'Estadual', o:'Junta Comercial do estado', emp:1, nota:'Registro e alterações de empresa.' },
+  { n:'Taxa de bombeiros / incêndio', a:['bombeiros','taxa de bombeiros','taxa de incendio','tpei'], e:'Estadual', o:'Corpo de Bombeiros / Fazenda estadual', emp:1, nota:'Na maioria dos estados é taxa estadual; confira na guia.' },
+  { n:'Dívida ativa estadual (PGE)', a:['divida ativa estadual','pge'], e:'Estadual', o:'PGE (Procuradoria-Geral do Estado)', nota:'Dívidas estaduais já inscritas para cobrança.' },
+  { n:'ISS / ISSQN', a:['iss','issqn'], e:'Municipal', o:'Prefeitura (Secretaria de Finanças/Fazenda)', emp:1, nota:'Imposto sobre serviços. No Simples/MEI já vem dentro do DAS.' },
+  { n:'IPTU', a:['iptu'], e:'Municipal', o:'Prefeitura (Secretaria de Finanças/Fazenda)', nota:'Imposto predial e territorial urbano.' },
+  { n:'ITBI', a:['itbi'], e:'Municipal', o:'Prefeitura (Secretaria de Finanças/Fazenda)', nota:'Imposto sobre transmissão de imóveis.' },
+  { n:'TFE / TLF (fiscalização ou licença de funcionamento)', a:['tfe','tlf','tfl','taxa de fiscalizacao','taxa de licenca','taxa de funcionamento','alvara'], e:'Municipal', o:'Prefeitura', emp:1, nota:'O nome varia por cidade (TFE, TLF, taxa de alvará); em geral é taxa municipal. Confira na guia.' },
+  { n:'Taxa de coleta de lixo', a:['taxa de lixo','tcrs','coleta de lixo'], e:'Municipal', o:'Prefeitura', nota:'Taxa municipal de resíduos.' },
+  { n:'COSIP / CIP (iluminação pública)', a:['cosip','cip','iluminacao publica'], e:'Municipal', o:'Prefeitura (cobrada na conta de energia)', nota:'Contribuição de iluminação pública.' },
+  { n:'Dívida ativa municipal', a:['divida ativa municipal','divida ativa prefeitura'], e:'Municipal', o:'Prefeitura (Procuradoria do Município)', nota:'Dívidas municipais já inscritas para cobrança.' }
+];
+const divNorm = s => String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function divOrgaoDe(texto){
+  const t = divNorm(texto); if(!t) return null;
+  for(const x of DIV_ORGAOS) for(const al of [divNorm(x.n), ...x.a.map(divNorm)]) if(t===al || t.startsWith(al+' ')) return x;
+  return null;
+}
+const divOrgaoInfo = dv => dv.esfera ? { e:dv.esfera, o:dv.orgao||'', nota:'' } : (divOrgaoDe(dv.credor) ? (g=>({ e:g.e, o:g.o, nota:g.nota }))(divOrgaoDe(dv.credor)) : null);
 let divTitSel = lsGet('cf-div-tit'); if(!['tudo','pessoal','empresa'].includes(divTitSel)) divTitSel = 'tudo';
 const divLista = () => state.dividas.filter(dv=>divTitSel==='tudo' || divTit(dv).toLowerCase()===divTitSel);
 function divCatDe(dv){
@@ -3401,6 +3430,14 @@ function modalDivida(dv){
   const fNeg = h('select','fld', DIV_NEG.map(x=>h('option',{value:x},x))); fNeg.value = dv ? dv.neg : 'Nenhuma';
   const fNegDe = divInp('month', dv?dv.negDe:'');
   const fTit = h('select','fld', ['Pessoal','Empresa'].map(x=>h('option',{value:x},x))); fTit.value = dv ? divTit(dv) : (divTitSel==='empresa' ? 'Empresa' : 'Pessoal');
+  const fEsf = h('select','fld', [['','Não é tributo / órgão público'],['Federal','Federal'],['Estadual','Estadual'],['Municipal','Municipal']].map(([v,l])=>h('option',{value:v},l))); fEsf.value = dv && dv.esfera ? dv.esfera : '';
+  const fOrg = divInp('text', dv?dv.orgao:'', {placeholder:'Ex.: Receita Federal, Prefeitura (opcional)'});
+  const esfDica = h('p','text-[0.7rem] text-dim -mt-1.5','Esfera e órgão são sugeridos para tributos conhecidos (DAS, TFE, IPTU, ICMS, FGTS…). É só uma sugestão: confira na guia da cobrança.');
+  const g0 = dv && !dv.esfera ? divOrgaoDe(dv.credor) : null; if(g0){ fEsf.value = g0.e; fOrg.value = g0.o; esfDica.textContent = g0.nota; }
+  let esfTocado = !!(dv && dv.esfera), titTocado = !!dv;
+  fEsf.addEventListener('change',()=>{ esfTocado = true; }); fOrg.addEventListener('input',()=>{ esfTocado = true; }); fTit.addEventListener('change',()=>{ titTocado = true; });
+  fCred.setAttribute('list','divOrgaosLista');
+  fCred.addEventListener('input',()=>{ const g = divOrgaoDe(fCred.value); if(g){ esfDica.textContent = g.nota; if(!esfTocado){ fEsf.value = g.e; fOrg.value = g.o; } if(g.emp && !titTocado) fTit.value = 'Empresa'; } });
   const fOrig = divInp('number', dv&&dv.original?dv.original:'', {step:'0.01', inputmode:'decimal', placeholder:'opcional'});
   const fVal = divInp('number', dv ? (I.falta||'') : '', {step:'0.01', inputmode:'decimal', placeholder:'0,00', disabled:travado});
   const fObs = divInp('text', dv?dv.obs:'', {placeholder:'opcional'});
@@ -3410,19 +3447,19 @@ function modalDivida(dv){
     if(!fCred.value.trim()) return err.textContent = 'Informe o credor.';
     const v = Number(fVal.value);
     if(!travado && !(v>0)) return err.textContent = 'Informe quanto você deve hoje.';
-    const o = { titular:fTit.value, credor:fCred.value.trim(), descricao:fDesc.value.trim(), neg:fNeg.value, negDe:fNeg.value==='Nenhuma' ? '' : fNegDe.value, original:fOrig.value===''?0:Math.max(0,Number(fOrig.value)), obs:fObs.value.trim() };
+    const o = { titular:fTit.value, esfera:fEsf.value, orgao:fEsf.value ? fOrg.value.trim() : '', credor:fCred.value.trim(), descricao:fDesc.value.trim(), neg:fNeg.value, negDe:fNeg.value==='Nenhuma' ? '' : fNegDe.value, original:fOrig.value===''?0:Math.max(0,Number(fOrig.value)), obs:fObs.value.trim() };
     if(novo){ state.dividas.push({ id:uid(), ...o, base:round2(v), status:'aberta', pagamentos:[], plano:null }); toast('Dívida registrada. Ela fica fora do orçamento até você planejar o pagamento.'); }
     else { Object.assign(dv, o); if(!travado) dv.base = round2(I.avulso + v); if(dv.plano) state.despesas.forEach(d=>{ if(d.id===dv.plano.despesaId){ d.descricao = 'Dívida · '+dv.credor; Object.assign(d, divCatDe(dv)); } }); toast('Dívida atualizada.'); }
     save(); closeModal(); render();
   };
   openModal([novo?'Nova dívida':'Editar dívida','max-w-xl'],
-    h('form','space-y-3.5',{onsubmit:salvar},
+    h('form','space-y-3.5',{onsubmit:salvar}, h('datalist','',{id:'divOrgaosLista'}, DIV_ORGAOS.map(x=>h('option',{value:x.n}))),
       h('div','grid sm:grid-cols-2 gap-3.5',
-        divCampo('Credor', fCred), divCampo('Titular', fTit), divCampo('Descrição', fDesc),
+        divCampo('Credor', fCred), divCampo('Titular', fTit), divCampo('Esfera', fEsf), divCampo('Órgão', fOrg), divCampo('Descrição', fDesc),
         divCampo('Negativada em', fNeg), divCampo('Desde (mês)', fNegDe, 'Opcional. Ajuda a lembrar dos 5 anos.'),
         divCampo('Valor original (R$)', fOrig, 'Opcional.'),
         divCampo(novo ? 'Quanto você deve hoje (R$)' : 'Quanto falta pagar (R$)', fVal, travado ? 'Com plano ou quitada, o valor muda pelo plano de pagamento.' : 'Com juros e multa, como o credor informou.')),
-      divCampo('Observação', fObs), err,
+      esfDica, divCampo('Observação', fObs), err,
       h('div','flex gap-2 justify-end pt-1', h('button','btn',{type:'button',onclick:closeModal},'Cancelar'), h('button','btn btn-primary',{type:'submit'}, novo?'Registrar dívida':'Salvar'))));
 }
 
@@ -3497,19 +3534,20 @@ function divGauge(R){
 const divDataProx = pl => { if(pl.prox==null) return ''; const dd = pl.dia ? String(pl.dia).padStart(2,'0')+'/' : ''; return dd + String(pl.prox%12+1).padStart(2,'0') + '/' + Math.floor(pl.prox/12); };
 function divCard(dv){
   const I = divInfo(dv), pl = I.pl, quit = I.st==='quitada', neg = dv.neg && dv.neg!=='Nenhuma';
-  const stChip = quit ? ['bg-mint/10 text-mint ring-mint/25','Quitada'] : I.st==='parcelada' ? ['bg-fg/[0.06] ring-fg/10 text-mut',`Parcelado · ${pl.n}× ${brl(pl.vp)}`] : I.st==='negociando' ? ['bg-amber/10 text-amber ring-amber/25','Negociando'] : ['bg-amber/10 text-amber ring-amber/25','Sem plano ainda'];
+  const stChip = quit ? ['bg-mint/10 text-mint ring-mint/25','Quitada'] : I.st==='parcelada' ? ['bg-fg/[0.06] ring-fg/10 text-mut',`Parcelado · ${pl.n}× ${brl(pl.vp)}`] : I.st==='negociando' ? ['bg-indigo/10 text-indigo ring-indigo/25','Negociando'] : ['bg-fg/[0.06] ring-fg/15 text-mut','Sem plano ainda'];
   const cincoAnos = neg && !quit && mi(dv.negDe)!=null && mi(dv.negDe) <= nowMonth()-60;
   const w = I.base>0 ? Math.min(100, I.pago/I.base*100) : 0;
   const info = [dv.descricao, dv.original>0 ? 'original '+brl(dv.original) : '', 'total '+brl(I.base)].filter(Boolean);
   const rodape = quit ? (neg ? 'Confirme com o credor a baixa da negativação no Serasa/SPC.' : 'Dívida quitada.')
     : pl ? [pl.atras ? h('span','text-coral font-semibold',`${pl.atras} parcela${pl.atras>1?'s':''} atrasada${pl.atras>1?'s':''}`) : null, pl.atras ? ' · ' : '', pl.prox!=null ? ['próxima ', h('b','text-fg',divDataProx(pl)), ' · aparece em Despesas como "Dívida · '+dv.credor+'"'] : 'todas as parcelas pagas']
     : 'Fora do orçamento até você escolher como pagar.';
-  return h('div',`rounded-xl px-3.5 py-3 ring-1 ${I.st==='aberta'?'ring-amber/30 bg-amber/[0.05]':'ring-fg/10 bg-fg/[0.03]'} ${quit?'opacity-70':''} shrink-0`,
+  return h('div',`rounded-xl px-3.5 py-3 ring-1 ring-fg/10 bg-fg/[0.03] ${quit?'opacity-70':''} shrink-0`,
     h('div','flex items-start justify-between gap-3',
       h('div','min-w-0',
         h('div','flex items-center gap-2 flex-wrap', h('span','font-semibold text-[0.9rem]',dv.credor),
           neg ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-coral/10 text-coral ring-coral/25',dv.neg) : null,
           divTit(dv)==='Empresa' ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-fg/[0.06] ring-fg/10 text-mut','Empresa') : null,
+          (og=>og ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-fg/[0.06] ring-fg/10 text-mut',{title:(og.o?og.o+'. ':'')+(og.nota||'')}, og.e + (og.o ? ' · '+og.o.split(' (')[0] : '')) : null)(divOrgaoInfo(dv)),
           cincoAnos ? h('span','text-[0.64rem] text-dim',{title:'O CDC (art. 43, § 1º) limita a 5 anos o período de informações negativas nos cadastros. Isso não faz a dívida deixar de existir.'},'negativada há mais de 5 anos: confira se ainda consta') : null),
         h('div','text-[0.72rem] text-dim mt-0.5', ...info.flatMap((x,i)=>i?[' · ',x]:[x]))),
       h('span',`rounded-full px-2.5 py-1 text-[0.7rem] font-semibold ring-1 whitespace-nowrap ${stChip[0]}`,stChip[1])),
@@ -3746,7 +3784,6 @@ function render(){
   $('#pageSub').textContent = tinfo[4] ? fmtMesLongo(month).replace(/^./,c=>c.toUpperCase()) : '';
   document.title = tinfo[1] + ' · Orçamento comprometido';
   $('#mesLabel').textContent = fmtMesLongo(month);
-  $('#mes').value = miStr(month);
   const escBox = $('#escopoSel');
   escBox.style.display = tab==='painel' ? '' : 'none';
   if(tab==='painel') escBox.replaceChildren(...ESCOPOS.map(([k,l])=>
@@ -3907,10 +3944,37 @@ function abrePaleta(){
 }
 $('#cmdBtn').addEventListener('click', abrePaleta);
 window.addEventListener('keydown', e=>{ if((e.ctrlKey||e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase()==='k'){ e.preventDefault(); if(cmdEl) fechaPaleta(); else abrePaleta(); } });
-const mesInput = $('#mes');
-mesInput.addEventListener('change',e=>{ const m = mi(e.target.value); if(m!=null) setMonth(m); else e.target.value = miStr(month); });
-mesInput.addEventListener('click',()=>{ try{ if(mesInput.showPicker) mesInput.showPicker(); }catch(e){} });
-if(mesInput.type!=='month'){ mesInput.classList.remove('opacity-0'); mesInput.classList.add('text-center','bg-transparent'); }
+/* Seletor de mês e ano: grade de 12 meses com troca de ano (setas ou digitando). Substitui o <input type="month"> nativo. */
+const mesBtn = $('#mesBtn');
+const MES_ABREV = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+let mesPop = null, mesPopAno = 0;
+function fechaMesPop(volta){ if(mesPop){ mesPop.remove(); mesPop = null; mesBtn.setAttribute('aria-expanded','false'); if(volta) mesBtn.focus(); } }
+function abreMesPop(){
+  fechaMesPop(); mesPopAno = Math.floor(month/12);
+  const r = mesBtn.getBoundingClientRect(), larg = 16*parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const inAno = h('input','fld num !h-8 !w-[4.75rem] text-center',{type:'number',min:'2000',max:'2100',step:'1',inputmode:'numeric','aria-label':'Ano'});
+  const grade = h('div','grid grid-cols-3 gap-1.5 mt-2.5',{role:'group','aria-label':'Meses'});
+  const desenha = () => {
+    const hoje = nowMonth(); inAno.value = mesPopAno;
+    grade.replaceChildren(...MES_ABREV.map((n,i)=>{ const m = mesPopAno*12+i, sel = m===month, atual = m===hoje;
+      return h('button',`rounded-lg py-2 text-[0.82rem] font-medium capitalize ${sel?'bg-indigo text-white':'rowh'} ${atual&&!sel?'ring-1 ring-fg/35':''}`,{type:'button','aria-pressed':String(sel),'aria-label':fmtMesLongo(m)+(atual?' (mês atual)':''),onclick:()=>{ setMonth(m); fechaMesPop(true); }}, n); }));
+  };
+  inAno.addEventListener('change',()=>{ const a = Math.round(Number(inAno.value)); if(a>=2000 && a<=2100) mesPopAno = a; desenha(); });
+  inAno.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); inAno.dispatchEvent(new Event('change')); } });
+  mesPop = h('div','glass rounded-xl p-3 fixed z-[95] w-[16rem] fade-in',{role:'dialog','aria-label':'Escolher mês e ano',style:`left:${Math.max(8,Math.round(Math.min(r.right-larg, innerWidth-larg-8)))}px;top:${Math.round(r.bottom+8)}px;background:rgb(var(--bg-card) / .97)`},
+    h('div','flex items-center justify-between gap-1',
+      h('button','ibtn',{type:'button','aria-label':'Ano anterior',onclick:()=>{ mesPopAno = Math.max(2000, mesPopAno-1); desenha(); }}, ic('chevrons-left','w-4 h-4')),
+      inAno,
+      h('button','ibtn',{type:'button','aria-label':'Próximo ano',onclick:()=>{ mesPopAno = Math.min(2100, mesPopAno+1); desenha(); }}, ic('chevrons-right','w-4 h-4'))),
+    grade,
+    h('button','btn w-full mt-2.5 !h-8 !text-[0.78rem]',{type:'button',onclick:()=>{ setMonth(nowMonth()); fechaMesPop(true); }},'Ir para o mês atual'));
+  document.body.append(mesPop); desenha(); icons(); mesBtn.setAttribute('aria-expanded','true');
+  const foco = grade.querySelector('[aria-pressed="true"]') || grade.querySelector('button'); if(foco) foco.focus();
+}
+mesBtn.addEventListener('click', e=>{ e.stopPropagation(); mesPop ? fechaMesPop() : abreMesPop(); });
+document.addEventListener('click', e=>{ if(mesPop && !mesPop.contains(e.target)) fechaMesPop(); });
+window.addEventListener('keydown', e=>{ if(e.key==='Escape' && mesPop) fechaMesPop(true); });
+window.addEventListener('resize', ()=>fechaMesPop());
 window.addEventListener('keydown',e=>{ if(e.key==='Escape') closeModal(); });
 
 const appEl = $('#app'), sideBtn = $('#sideToggle'), sidePref = lsGet('cf-side');
