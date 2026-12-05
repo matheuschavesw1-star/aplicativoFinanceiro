@@ -331,6 +331,7 @@ tr.rowh:focus-within{ background:var(--fill); }</style>
         <div id="escopoSel" role="radiogroup" aria-label="Escopo do painel" class="ctl" style="display:none"></div>
         <button id="bkInd" type="button" class="bk-ind" style="display:none" title="Backup automático"></button>
         <button id="cmdBtn" type="button" class="ctl !px-3 gap-2 !h-[2.3rem] text-[0.8rem] text-mut cursor-pointer" title="Buscar e executar comandos (Ctrl+K)" aria-label="Abrir a paleta de comandos"><i data-lucide="search" class="w-4 h-4"></i><span class="hidden min-[1500px]:inline">Buscar</span><kbd class="hidden min-[1500px]:inline text-[0.66rem] px-1.5 py-px rounded-md bg-fg/10 text-dim font-sans">Ctrl K</kbd></button>
+        <button id="lembBtn" type="button" class="ctl !p-0 !w-[2.3rem] !h-[2.3rem] justify-center cursor-pointer relative !overflow-visible text-mut hover:text-fg" title="Lembretes de vencimento" aria-label="Lembretes de vencimento"><i data-lucide="bell" class="w-4 h-4"></i><span id="lembBadge" class="absolute -top-1 -right-1 min-w-[1rem] h-4 px-1 rounded-full bg-coral text-[0.6rem] font-bold text-white place-items-center leading-none" style="display:none"></span></button>
         <button id="privBtn" type="button" class="ctl !p-0 !w-[2.3rem] !h-[2.3rem] justify-center cursor-pointer" aria-pressed="false" title="Ocultar valores (Ctrl+Shift+P)" aria-label="Ocultar valores"><i data-lucide="eye" class="w-4 h-4"></i></button>
         <div class="ctl" role="group" aria-label="Mês de referência">
           <button id="prev" type="button" class="ibtn" aria-label="Mês anterior"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
@@ -456,6 +457,8 @@ function migrar(s){
   const R = g(s,'reserva',{}); g(R,'saldo',0); g(R,'metaMeses',6); g(R,'custoRef',0); g(R,'aporte',0); if(!Array.isArray(R.historico)){ R.historico = []; mudou = true; }
   const AG = g(s,'agenda',{}); g(AG,'saldoInicial',{}); g(AG,'compras',false); g(s.params,'impostoDia',20);
   const E = g(s,'extrato',{}); if(!Array.isArray(E.linhas)){ E.linhas = []; mudou = true; } if(!Array.isArray(E.arquivos)){ E.arquivos = []; mudou = true; } g(E,'regras',{});
+  g(E,'conciliacoes',{}); if(!Array.isArray(E.recorrenciasIgnoradas)){ E.recorrenciasIgnoradas = []; mudou = true; }   // vínculos extrato × despesa; recorrências descartadas
+  g(s,'fechamentos',{}); g(s,'limites',{});                                                                              // meses revisados; limite mensal por categoria
   return mudou;
 }
 const catNomes = () => state.categorias.map(c=>c.nome);
@@ -2565,6 +2568,280 @@ function modalImportar(nome, res){
       }}, ic('download','w-4 h-4'),'Importar')));
   return m;
 }
+/* ═════════════ Extras do Extrato e lembretes ═════════════
+   Regras de categorização editáveis, fechamento do mês (planejado × real, com limites por categoria), conciliação com as despesas
+   planejadas, recorrências detectadas e lembretes de vencimento. Nada é criado, pago ou alterado sem a sua confirmação, e tudo
+   é calculado só com o que o app já tem (despesas e extrato importado). */
+const opcoesCat = () => [CAT_ENTRADA, ...catNomes(), CAT_IGNORAR];
+/* janela que se redesenha sozinha: build(redraw) devolve os elementos do corpo */
+function modalVivo(titulo, larg, build){
+  const body = h('div','');
+  openModal([titulo, larg], body);
+  const redraw = ()=>{ body.replaceChildren(...[build(redraw)].flat(4).filter(Boolean)); icons(); };
+  redraw(); return redraw;
+}
+const palavrasDe = t => new Set(normTxt(t).split(/[^a-z]+/).filter(w=>w.length>2));
+const semelhante = (a,b) => { const pa = palavrasDe(a), pb = palavrasDe(b); return [...pa].some(w=>[...pb].some(x=>x.startsWith(w)||w.startsWith(x))); };
+const mediana = a => { const s = a.slice().sort((x,y)=>x-y), n = s.length; return n ? (n%2 ? s[(n-1)/2] : round2((s[n/2-1]+s[n/2])/2)) : 0; };
+const statCell = (rotulo, valor, sub, tom) => h('div','px-3 py-2.5 min-w-0',
+  h('div','eyebrow !text-[0.6rem]',rotulo), h('div',`num text-[1rem] font-semibold mt-0.5 ${tom||''}`,valor), sub ? h('div','text-[0.66rem] text-dim mt-0.5 truncate',sub) : null);
+
+/* ── 1 · Regras de categorização ── */
+function regrasInfo(){
+  const E = state.extrato;
+  return Object.entries(E.regras).map(([key,cat])=>{
+    const ent = key[0]==='+', chave = key.slice(1);
+    const afetadas = E.linhas.filter(l=>(l.valor>0)===ent && chaveDesc(l.desc)===chave);
+    return { key, ent, chave, cat, total:afetadas.length, fora:afetadas.filter(l=>l.cat!==cat), exemplo:afetadas[0] ? afetadas[0].desc : '' };
+  }).sort((a,b)=>a.chave<b.chave?-1:a.chave>b.chave?1:0);
+}
+function modalRegras(){
+  const E = state.extrato;
+  modalVivo('Regras de categorização','max-w-2xl',redraw=>{
+    const R = regrasInfo();
+    return [
+      h('p','text-sm text-mut mb-3','Quando você troca a categoria de um lançamento, o app lembra a regra e usa nos próximos extratos. Aqui você revisa, troca ou apaga. Trocar uma regra não muda lançamentos já categorizados até você aplicar.'),
+      R.length ? h('div','max-h-[55vh] overflow-y-auto scroll-thin divide-y divide-hair rounded-xl border border-hair', R.map(r=>{
+        const sel = h('select','fld !h-8 !text-[0.78rem]',{'aria-label':'Categoria da regra '+r.chave}, [...new Set([...opcoesCat(), r.cat])].map(o=>h('option',{value:o},o)));
+        sel.value = r.cat;
+        sel.addEventListener('change',()=>{ E.regras[r.key] = sel.value; save(); redraw(); });
+        return h('div','grid grid-cols-[minmax(0,1fr)_11rem_8.5rem_2rem] items-center gap-2 px-3 py-2',
+          h('div','min-w-0', h('div','truncate text-[0.82rem] font-medium',{title:r.exemplo},r.chave), h('div','text-[0.68rem] text-dim',(r.ent?'entradas':'saídas')+` · ${r.total} lançamento${r.total===1?'':'s'}`)),
+          sel,
+          r.fora.length
+            ? h('button','btn !h-8 !text-[0.74rem] justify-center',{type:'button',title:'Aplica a categoria da regra aos lançamentos parecidos que estão em outra categoria',onclick:()=>{
+                if(!confirm(`Aplicar "${r.cat}" a ${r.fora.length} lançamento(s) parecido(s) com "${r.chave}"? Isso substitui a categoria que está neles hoje.`)) return;
+                const antes = r.fora.map(l=>[l,l.cat]); r.fora.forEach(l=>{ l.cat = r.cat; }); save(); render(); redraw();
+                toast(`${antes.length} lançamento(s) foram para "${r.cat}".`,'Desfazer',()=>{ antes.forEach(([l,c])=>{ l.cat = c; }); save(); render(); redraw(); });
+              }}, `Aplicar a ${r.fora.length}`)
+            : h('span','text-[0.72rem] text-mint text-center', r.total ? 'tudo em dia' : 'sem lançamentos'),
+          h('button','ibtn hover:!text-coral',{type:'button',title:'Apagar regra','aria-label':'Apagar regra '+r.chave,onclick:()=>{
+            const c0 = E.regras[r.key]; delete E.regras[r.key]; save(); redraw();
+            toast('Regra apagada. Os lançamentos já categorizados não mudaram.','Desfazer',()=>{ E.regras[r.key] = c0; save(); redraw(); });
+          }}, ic('trash-2','w-4 h-4')));
+      })) : h('div','py-8 text-center text-sm text-dim','Nenhuma regra ainda. Ela nasce quando você troca a categoria de um lançamento.'),
+      h('div','flex justify-end mt-4', h('button','btn',{type:'button',onclick:closeModal},'Fechar'))
+    ];
+  });
+}
+
+/* ── 2 · Fechamento do mês (e limites por categoria) ── */
+function fechamentoDados(m){
+  const S = summary(m), ls = linhasDoMes(m), L = state.limites || {};
+  const real = new Map(); for(const l of ls){ const g = gastoDe(l); if(g) real.set(l.cat, round2((real.get(l.cat)||0)+g)); }
+  const nomes = new Set([...real.keys(), ...[...S.porCat.entries()].filter(([,e])=>e.v>0).map(([k])=>k), ...Object.keys(L)]);
+  const cats = [...nomes].map(c=>({ c, plan:(S.porCat.get(c)||{v:0}).v, real:real.get(c)||0, lim:num(L[c]) })).sort((a,b)=>b.real-a.real || b.plan-a.plan);
+  const ign = ls.filter(l=>l.cat===CAT_IGNORAR), validas = new Set(opcoesCat());
+  const semCat = ls.filter(l=>!l.cat || !validas.has(l.cat));
+  const outros = ls.filter(l=>l.valor<0 && l.cat==='Outros');
+  return { S, ls, cats, ent:sum(ls,entradaDe), sai:sum(ls,gastoDe), ign, semCat, outros, pag:resumoPagamentos(S) };
+}
+function modalFechamento(m){
+  modalVivo(`Fechamento de ${fmtMesLongo(m)}`,'max-w-3xl',redraw=>{
+    const D = fechamentoDados(m), k = miStr(m), rev = state.fechamentos[k], L = state.limites;
+    const resReal = round2(D.ent - D.sai);
+    const pend = [];
+    if(!D.ls.length) pend.push('Não há lançamentos do extrato neste mês: o "real" abaixo está zerado.');
+    if(D.semCat.length) pend.push(`${D.semCat.length} lançamento(s) sem categoria válida (${brl(sum(D.semCat,l=>Math.abs(l.valor)))}).`);
+    if(D.outros.length) pend.push(`${D.outros.length} saída(s) em "Outros" (${brl(sum(D.outros,l=>-l.valor))}): vale conferir se cabem em uma categoria melhor.`);
+    if(D.ign.length) pend.push(`${D.ign.length} lançamento(s) marcados como (ignorar), fora do cálculo (${brl(sum(D.ign,l=>Math.abs(l.valor)))}).`);
+    const colsF = 'grid-cols-[minmax(0,1fr)_5rem_5rem_5rem_6rem_3.2rem]';
+    return [
+      h('div','grid grid-cols-2 sm:grid-cols-3 divide-x divide-hair rounded-xl border border-hair overflow-hidden',
+        statCell('Receita planejada', brl(D.S.receita), 'das Receitas do mês'),
+        statCell('Entradas no extrato', brl(D.ent), `${D.ls.filter(l=>l.cat===CAT_ENTRADA).length} lançamento(s)`),
+        statCell('Resultado real', brl(resReal), 'entradas − saídas', resReal<0?'text-coral':'text-mint')),
+      h('div','grid grid-cols-2 sm:grid-cols-3 divide-x divide-hair rounded-xl border border-hair overflow-hidden mt-2',
+        statCell('Comprometido (plano)', brl(D.S.comprometido), `${D.pag.nPagas} de ${D.pag.n} contas marcadas como pagas`),
+        statCell('Saídas no extrato', brl(D.sai), 'categorias somadas'),
+        statCell('Sobra planejada', brl(D.S.saldo), 'receita − comprometido', D.S.saldo<0?'text-coral':'')),
+      pend.length ? h('ul','mt-3 text-[0.78rem] text-amber leading-snug list-disc pl-5', pend.map(t=>h('li','',t))) : h('p','mt-3 text-[0.78rem] text-mint','Nenhuma pendência: tudo categorizado.'),
+      h('div','mt-3 rounded-xl border border-hair',
+        h('div',`grid ${colsF} gap-2 px-3 py-1.5 eyebrow !text-[0.6rem] border-b border-hair`, h('span','','Categoria'), h('span','text-right','Planejado'), h('span','text-right','Real'), h('span','text-right','Diferença'), h('span','text-right','Limite'), h('span','text-right','Uso')),
+        D.cats.length ? h('div','max-h-[34vh] overflow-y-auto scroll-thin divide-y divide-hair', D.cats.map(x=>{
+          const dif = round2(x.real - x.plan), uso = x.lim>0 ? x.real/x.lim : null;
+          const inp = h('input','fld !h-7 !px-2 !text-[0.76rem] text-right',{type:'number',min:'0',step:'1',placeholder:'—','aria-label':'Limite mensal de '+x.c,value:x.lim>0?String(x.lim):''});
+          inp.addEventListener('change',()=>{ const v = round2(Math.max(0, num(inp.value))); if(v>0) L[x.c] = v; else delete L[x.c]; save(); redraw(); });
+          return h('div',`grid ${colsF} items-center gap-2 px-3 py-1.5 text-[0.78rem]`,
+            h('span','truncate',{title:x.c},x.c), h('span','num text-right text-dim',brl(x.plan)), h('span','num text-right font-medium',brl(x.real)),
+            h('span',`num text-right ${dif>0.005?'text-coral':dif<-0.005?'text-mint':'text-dim'}`, dif>0.005?'+'+brl(dif):brl(dif)), inp,
+            h('span',`num text-right text-[0.72rem] ${uso==null?'text-dim':uso>1?'text-coral font-semibold':uso>=0.9?'text-amber':'text-mut'}`, uso==null?'—':Math.round(uso*100)+'%'));
+        })) : h('div','py-6 text-center text-sm text-dim','Nada planejado nem importado neste mês.')),
+      h('p','mt-3 text-[0.7rem] text-dim leading-snug','O fechamento reflete só o que foi planejado e o que foi importado e categorizado do extrato; não é o saldo real do banco. O limite é opcional e vale para todos os meses (use o campo Limite para definir; vazio remove).'),
+      h('div','flex flex-wrap items-center justify-between gap-2 mt-4',
+        rev ? h('span','chip chip-green',ic('circle-check','w-3.5 h-3.5'),'Revisado em '+dataBR(rev.em)) : h('span','text-xs text-dim','Ainda não revisado'),
+        h('div','flex gap-2',
+          h('button','btn',{type:'button',onclick:()=>{ if(rev) delete state.fechamentos[k]; else state.fechamentos[k] = { em:new Date().toISOString().slice(0,10) }; save(); render(); redraw(); }}, ic(rev?'rotate-ccw':'check','w-4 h-4'), rev?'Reabrir mês':'Marcar como revisado'),
+          h('button','btn btn-primary',{type:'button',onclick:closeModal},'Fechar')))
+    ];
+  });
+}
+
+/* ── 3 · Conciliação com as despesas planejadas ── */
+function itensDoMes(m){
+  const S = summary(m);
+  const it = S.rows.filter(x=>x.v>0).map(x=>({ id:x.d.id, desc:x.d.descricao||'(despesa)', v:x.v, dia:Math.round(num(x.d.dia))||null }));
+  if(S.tax.imposto>0) it.push({ id:IMPOSTO_ID, desc:'Imposto', v:S.tax.imposto, dia:Math.round(num(state.params.impostoDia))||null });
+  return it.sort((a,b)=>(a.dia||99)-(b.dia||99));
+}
+function sugerirConciliacoes(m){
+  const E = state.extrato, usadas = new Set(Object.keys(E.conciliacoes));
+  const itens = itensDoMes(m).filter(i=>!ehPago(i.id,m));
+  const cands = linhasDoMes(m).filter(l=>l.valor<0 && !usadas.has(l.id));   // estornos e entradas (valor positivo) nunca viram pagamento
+  const pares = [];
+  for(const i of itens) for(const l of cands){
+    const dif = round2(Math.abs(l.valor) - i.v), rel = i.v ? Math.abs(dif)/i.v : 1, comum = semelhante(i.desc, l.desc);
+    let nivel = null, score = 0;
+    if(!comum && i.dia && Math.abs(+l.d.slice(8,10) - i.dia) > 5) continue;   // só o valor igual não basta: a data também precisa ser próxima do vencimento
+    if(Math.abs(dif) < 0.01){ nivel = comum ? 'alta' : 'média'; score = comum ? 100 : 60; }
+    else if(rel <= 0.05 && comum){ nivel = 'média'; score = 50; }
+    if(!nivel) continue;
+    if(i.dia) score -= Math.min(Math.abs(+l.d.slice(8,10) - i.dia), 20) * 0.5;
+    pares.push({ i, l, dif, nivel, score });
+  }
+  pares.sort((a,b)=>b.score-a.score);
+  const ui = new Set(), ul = new Set(), out = new Map();
+  for(const p of pares){ if(ui.has(p.i.id) || ul.has(p.l.id)) continue; ui.add(p.i.id); ul.add(p.l.id); out.set(p.i.id, p); }
+  return out;
+}
+function modalConciliar(m){
+  const E = state.extrato, k = miStr(m), ignoradas = new Set();
+  modalVivo(`Conciliar ${fmtMesLongo(m)}`,'max-w-3xl',redraw=>{
+    const itens = itensDoMes(m), sug = sugerirConciliacoes(m);
+    const concDe = id => { const e = Object.entries(E.conciliacoes).find(([,v])=>v.despesaId===id && v.mes===k); return e ? { lid:e[0], l:E.linhas.find(x=>x.id===e[0]) } : null; };
+    const nConc = itens.filter(i=>concDe(i.id)).length, nPag = itens.filter(i=>ehPago(i.id,m)).length;
+    const linhaTxt = l => l ? `${dataBR(l.d).slice(0,5)} · ${l.desc}` : '(lançamento removido do extrato)';
+    return [
+      h('p','text-sm text-mut mb-3','O app compara as contas planejadas e ainda não pagas com as saídas do extrato e sugere pares. Nada é marcado sozinho: você confirma cada um, e dá para desfazer. Estornos e entradas nunca contam como pagamento.'),
+      h('div','text-xs text-dim mb-2',`${nPag} de ${itens.length} contas marcadas como pagas · ${nConc} conciliadas com o extrato`),
+      itens.length ? h('div','max-h-[50vh] overflow-y-auto scroll-thin divide-y divide-hair rounded-xl border border-hair', itens.map(i=>{
+        const c = concDe(i.id), p = sug.get(i.id), pago = ehPago(i.id,m);
+        let meio, acao;
+        if(c){
+          meio = h('div','text-[0.76rem] text-mint min-w-0', h('span','truncate block',{title:linhaTxt(c.l)},'Conciliada com: '+linhaTxt(c.l)));
+          acao = h('button','btn !h-8 !text-[0.74rem]',{type:'button',onclick:()=>{ delete E.conciliacoes[c.lid]; marcaPago(i.id,m,false); redraw(); }}, 'Desfazer');
+        } else if(pago){
+          meio = h('span','text-[0.76rem] text-dim','Já marcada como paga (sem vínculo com o extrato).'); acao = null;
+        } else if(p && !ignoradas.has(i.id)){
+          meio = h('div','min-w-0 text-[0.76rem]', h('div','truncate',{title:linhaTxt(p.l)},linhaTxt(p.l)),
+            h('div','text-[0.68rem] text-dim', 'extrato ', h('span','num',brl(Math.abs(p.l.valor))), p.dif ? [' · diferença ', h('span',`num ${p.dif>0?'text-coral':'text-mint'}`,(p.dif>0?'+':'')+brl(p.dif))] : ' · valor igual', ' · ', h('span',p.nivel==='alta'?'text-mint':'text-amber',`confiança ${p.nivel}`)));
+          acao = h('div','flex gap-1',
+            h('button','btn btn-primary !h-8 !text-[0.74rem]',{type:'button',onclick:()=>{ E.conciliacoes[p.l.id] = { despesaId:i.id, mes:k }; marcaPago(i.id,m,true); redraw(); }}, 'Confirmar'),
+            h('button','ibtn',{type:'button',title:'Não é este lançamento','aria-label':'Ignorar sugestão',onclick:()=>{ ignoradas.add(i.id); redraw(); }}, ic('x','w-4 h-4')));
+        } else { meio = h('span','text-[0.76rem] text-dim','Sem correspondência no extrato deste mês.'); acao = null; }
+        return h('div','grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2',
+          h('div','min-w-0', h('div','truncate text-[0.82rem] font-medium',{title:i.desc},i.desc), h('div','text-[0.68rem] text-dim', i.dia?`dia ${i.dia} · `:'', h('span','num',brl(i.v)))),
+          meio, acao || h('span',''));
+      })) : h('div','py-8 text-center text-sm text-dim','Nenhuma conta planejada neste mês.'),
+      h('div','flex justify-end mt-4', h('button','btn',{type:'button',onclick:closeModal},'Fechar'))
+    ];
+  });
+}
+
+/* ── 4 · Possíveis recorrências (assinaturas) ── */
+function detectarRecorrencias(){
+  const E = state.extrato, ign = new Set(E.recorrenciasIgnoradas), grupos = new Map();
+  for(const l of E.linhas){
+    if(l.valor>=0 || l.cat===CAT_IGNORAR) continue;
+    if(/\bparc(ela)?\b|\b\d{1,2}\s*\/\s*\d{1,2}\b/i.test(l.desc)) continue;   // compras parceladas não são assinatura
+    const key = chaveDesc(l.desc); if(!key || ign.has(key)) continue;
+    (grupos.get(key) || grupos.set(key,[]).get(key)).push(l);
+  }
+  const out = [];
+  for(const [key, ls] of grupos){
+    const meses = [...new Set(ls.map(l=>mi(l.d.slice(0,7))))].sort((a,b)=>a-b);
+    if(meses.length < 3 || ls.length > meses.length*1.3) continue;      // precisa de 3+ meses e ~1 cobrança por mês
+    let seg = 1, melhor = 1; for(let i=1;i<meses.length;i++){ seg = meses[i]-meses[i-1]===1 ? seg+1 : 1; melhor = Math.max(melhor, seg); }
+    if(melhor < 3) continue;                                             // 3 meses seguidos (descarta anuais e esporádicas)
+    const vals = ls.map(l=>-l.valor), med = mediana(vals), var_ = med ? (Math.max(...vals)-Math.min(...vals))/med : 1;
+    if(var_ > 0.5) continue;
+    const jaTem = state.despesas.some(d=>{ const a = normTxt(d.descricao); return a && (a.includes(key) || key.includes(a) || semelhante(d.descricao, key)); });
+    if(jaTem) continue;
+    const ult = ls.slice().sort((a,b)=>a.d<b.d?-1:1).pop(), catMaior = [...ls.reduce((m_,l)=>m_.set(l.cat,(m_.get(l.cat)||0)+1),new Map())].sort((a,b)=>b[1]-a[1])[0][0];
+    out.push({ key, nome:ult.desc, meses:meses.length, seguidos:melhor, valor:med, fixo:var_<=0.15, ultimo:meses[meses.length-1], dia:Math.round(mediana(ls.map(l=>+l.d.slice(8,10)))), cat:catMaior, confianca:(melhor>=4 && var_<=0.15)?'alta':'média' });
+  }
+  return out.sort((a,b)=>b.valor-a.valor);
+}
+function modalRecorrencias(){
+  const E = state.extrato;
+  modalVivo('Possíveis recorrências','max-w-2xl',redraw=>{
+    const R = detectarRecorrencias();
+    return [
+      h('p','text-sm text-mut mb-3','Cobranças parecidas em pelo menos 3 meses seguidos que ainda não estão nas suas Despesas. É só uma pista: nada é criado sem o seu "Criar despesa", e uma cobrança que se repete não é garantia de que continuará.'),
+      R.length ? h('div','max-h-[55vh] overflow-y-auto scroll-thin divide-y divide-hair rounded-xl border border-hair', R.map(r=>
+        h('div','grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5',
+          h('div','min-w-0', h('div','truncate text-[0.84rem] font-medium',{title:r.nome},r.nome),
+            h('div','text-[0.7rem] text-dim', `${r.meses} meses (${r.seguidos} seguidos) · último em ${fmtMesCurto(r.ultimo)} · `, h('span','num',brl(r.valor)), r.fixo?' fixo':' (valor variável)', ' · ', h('span',r.confianca==='alta'?'text-mint':'text-amber',`confiança ${r.confianca}`))),
+          h('div','flex gap-1.5',
+            h('button','btn btn-primary !h-8 !text-[0.74rem]',{type:'button',onclick:()=>{
+              if(!confirm(`Criar a despesa fixa "${r.nome}" de ${brl(r.valor)} por mês, a partir de ${fmtMesCurto(r.ultimo+1)}?`)) return;
+              const d = { id:uid(), descricao:r.nome, categoria:catNomes().includes(r.cat)?r.cat:'Outros', sub:'', tipo:'Fixa', valor:r.valor, inicio:miStr(r.ultimo+1), dia:r.dia||null, parcelas:null, fim:'' };
+              state.despesas.push(d); save(); render(); redraw();
+              toast(`Despesa fixa "${r.nome}" criada.`,'Desfazer',()=>{ state.despesas = state.despesas.filter(x=>x.id!==d.id); save(); render(); redraw(); });
+            }}, 'Criar despesa'),
+            h('button','btn !h-8 !text-[0.74rem]',{type:'button',title:'Não mostrar de novo',onclick:()=>{ E.recorrenciasIgnoradas.push(r.key); save(); redraw(); }}, 'Ignorar')))
+      )) : h('div','py-8 text-center text-sm text-dim','Nenhuma recorrência nova encontrada no extrato importado.'),
+      h('div','flex justify-end mt-4', h('button','btn',{type:'button',onclick:closeModal},'Fechar'))
+    ];
+  });
+}
+
+/* ── 5 · Lembretes de vencimento ── */
+function lembretesLista(){
+  const P = state.params, N = Math.max(1, Math.min(30, Math.round(num(P.lembreteDias)) || 3));
+  const hoje = new Date(); hoje.setHours(0,0,0,0);
+  const mA = nowMonth(), atrasadas = [], proximas = [];
+  for(const m of [mA, mA+1]){
+    const S = summary(m);
+    const it = S.rows.filter(x=>x.v>0 && num(x.d.dia)>0).map(x=>({ id:x.d.id, desc:x.d.descricao||'(despesa)', v:x.v, dia:Math.round(num(x.d.dia)) }));
+    if(S.tax.imposto>0 && num(P.impostoDia)>0) it.push({ id:IMPOSTO_ID, desc:'Imposto', v:S.tax.imposto, dia:Math.round(num(P.impostoDia)) });
+    for(const i of it){
+      if(ehPago(i.id,m)) continue;
+      const venc = new Date(Math.floor(m/12), m%12, Math.min(i.dia, diasNoMes(m)));
+      const dias = Math.round((venc - hoje)/86400000), x = { ...i, m, venc, dias };
+      if(dias < 0 && m===mA) atrasadas.push(x); else if(dias >= 0 && dias <= N) proximas.push(x);
+    }
+  }
+  const ord = (a,b)=>a.venc-b.venc;
+  return { N, atrasadas:atrasadas.sort(ord), proximas:proximas.sort(ord) };
+}
+const venceTxt = x => x.dias<0 ? `venceu há ${-x.dias} dia${x.dias===-1?'':'s'}` : x.dias===0 ? 'vence hoje' : x.dias===1 ? 'vence amanhã' : `vence em ${x.dias} dias`;
+function modalLembretes(){
+  modalVivo('Lembretes de vencimento','max-w-lg',redraw=>{
+    const R = lembretesLista();
+    const sel = h('select','fld !h-8 !w-auto !text-[0.78rem]',{'aria-label':'Avisar com quantos dias de antecedência'}, [1,2,3,5,7,10,15].map(n=>h('option',{value:String(n)},`${n} dia${n===1?'':'s'}`)));
+    sel.value = String(R.N); if(sel.value!==String(R.N)) sel.value = '3';
+    sel.addEventListener('change',()=>{ state.params.lembreteDias = +sel.value; save(); atualizaLembretes(); redraw(); });
+    const bloco = (titulo, lista, tom) => lista.length ? h('div','mt-3', h('div',`eyebrow !text-[0.62rem] ${tom}`,titulo),
+      h('div','mt-1 divide-y divide-hair rounded-xl border border-hair', lista.map(x=>
+        h('div','flex items-center justify-between gap-3 px-3 py-2',
+          h('div','min-w-0', h('div','truncate text-[0.84rem] font-medium',{title:x.desc},x.desc), h('div',`text-[0.7rem] ${x.dias<0?'text-coral':'text-dim'}`, `${String(x.venc.getDate()).padStart(2,'0')}/${String(x.venc.getMonth()+1).padStart(2,'0')} · ${venceTxt(x)} · `, h('span','num',brl(x.v)))),
+          h('button','btn !h-8 !text-[0.74rem] shrink-0',{type:'button',onclick:()=>{ marcaPago(x.id,x.m,true); atualizaLembretes(); redraw(); }}, ic('check','w-3.5 h-3.5'),'Marcar paga'))))) : null;
+    const vazio = !R.atrasadas.length && !R.proximas.length;
+    return [
+      h('div','flex items-center justify-between gap-3',
+        h('p','text-sm text-mut','Contas do mês ainda não marcadas como pagas, pelo dia de vencimento.'),
+        h('label','flex items-center gap-2 text-xs text-mut shrink-0','Avisar com', sel)),
+      bloco('Atrasadas', R.atrasadas, 'text-coral'),
+      bloco(`Nos próximos ${R.N} dia${R.N===1?'':'s'}`, R.proximas, 'text-amber'),
+      vazio ? h('div','py-8 text-center text-sm text-dim',`Nada vencendo nos próximos ${R.N} dia${R.N===1?'':'s'}, e nenhuma conta atrasada neste mês.`) : null,
+      h('p','mt-3 text-[0.68rem] text-dim leading-snug','O aviso é só dentro do app (sem notificações externas). Despesas sem dia de vencimento não entram.'),
+      h('div','flex justify-between mt-4', h('button','btn',{type:'button',onclick:()=>{ closeModal(); irPara('despesas'); }},'Ver despesas'), h('button','btn btn-primary',{type:'button',onclick:closeModal},'Fechar'))
+    ];
+  });
+}
+let lembretesAvisados = false;
+function atualizaLembretes(){
+  const b = $('#lembBadge'); if(!b || !state) return;
+  const R = lembretesLista(), n = R.atrasadas.length + R.proximas.length;
+  b.textContent = String(n); b.style.display = n ? 'grid' : 'none';
+  $('#lembBtn').title = n ? `${R.atrasadas.length} atrasada(s) e ${R.proximas.length} a vencer em ${R.N} dia(s)` : 'Lembretes de vencimento: nada urgente';
+  if(!lembretesAvisados){
+    lembretesAvisados = true;
+    if(n) setTimeout(()=>toast(R.atrasadas.length ? `${R.atrasadas.length} conta(s) atrasada(s) e ${R.proximas.length} a vencer.` : `${R.proximas.length} conta(s) vencem nos próximos ${R.N} dia(s).`,'Ver',modalLembretes), 900);
+  }
+}
+$('#lembBtn').addEventListener('click',modalLembretes);
 function viewExtrato(){
   const E = state.extrato, ls = linhasDoMes(month);
   const fileIn = h('input',{type:'file',accept:'.csv,.ofx,.txt,text/csv',class:'hidden'});
@@ -2581,7 +2858,7 @@ function viewExtrato(){
   const real = new Map(); for(const l of ls){ const g = gastoDe(l); if(g) real.set(l.cat, round2((real.get(l.cat)||0)+g)); }
   const plan = summary(month).porCat;
   const cats = [...new Set([...real.keys(), ...[...plan.entries()].filter(([,e])=>e.v>0).map(([k])=>k)])]
-    .map(c=>({ c, real: real.get(c)||0, plan: (plan.get(c)||{v:0}).v })).sort((a,b)=>b.real-a.real || b.plan-a.plan);
+    .map(c=>({ c, real: real.get(c)||0, plan: (plan.get(c)||{v:0}).v, lim: num(state.limites[c]) })).sort((a,b)=>b.real-a.real || b.plan-a.plan);
   const maxV = Math.max(...cats.map(x=>Math.max(x.real,x.plan)), 1);
   const mesesComDados = [...new Set(E.linhas.map(l=>mi(l.d.slice(0,7))))].sort((a,b)=>b-a);
   const busca = h('input','fld !h-9 max-w-xs',{type:'search',placeholder:'Buscar na descrição…','aria-label':'Buscar lançamentos',value:buscaExtrato});
@@ -2622,7 +2899,7 @@ function viewExtrato(){
         const dif = round2(x.real - x.plan);
         return h('div','rowh px-1.5 py-1.5 shrink-0',{title:`${x.c}: planejado ${brl(x.plan)} · real ${brl(x.real)}`},
           h('div',`grid ${colsC} items-center gap-2`,
-            h('span','truncate text-[0.8125rem]',x.c),
+            h('span','truncate text-[0.8125rem]',{title:x.lim>0?`Limite mensal: ${brl(x.lim)} (${Math.round(x.real/x.lim*100)}% usado)`:x.c}, x.c, x.lim>0 && x.real>x.lim ? h('span','ml-1.5 text-[0.64rem] font-semibold text-coral','acima do limite') : null),
             h('span','num text-[0.78rem] text-dim text-right',brl(x.plan)), h('span','num text-[0.8125rem] font-medium text-right',brl(x.real)),
             h('span',`num text-[0.78rem] text-right ${dif>0.005?'text-coral':dif<-0.005?'text-mint':'text-dim'}`, dif>0.005?'+'+brl(dif):brl(dif))),
           h('div','relative h-1.5 mt-1', h('div','absolute inset-y-0 left-0 rounded-full',{style:`width:${x.plan/maxV*100}%;background:rgb(var(--fg) / .12)`}),
@@ -2636,10 +2913,15 @@ function viewExtrato(){
       h('div','flex items-center gap-2 text-lg font-semibold tracking-tight', ic('receipt-text','w-5 h-5 text-mut'),'Extrato bancário'),
       h('p','text-sm text-mut mt-1','Baixe o extrato (CSV ou OFX) no internet banking e importe aqui. O arquivo é lido neste computador e fica criptografado junto com seus dados.')),
     h('div','flex flex-wrap gap-2', fileIn,
+      vazio ? null : [
+        h('button','btn',{type:'button',onclick:modalRegras,title:'Revisar as regras de categorização aprendidas'}, ic('list-checks','w-4 h-4'),'Regras'),
+        h('button','btn',{type:'button',onclick:()=>modalConciliar(month),title:'Casar contas planejadas com lançamentos do extrato'}, ic('link-2','w-4 h-4'),'Conciliar'),
+        h('button','btn',{type:'button',onclick:modalRecorrencias,title:'Cobranças que se repetem todo mês'}, ic('repeat','w-4 h-4'),'Recorrências'),
+        h('button','btn',{type:'button',onclick:()=>modalFechamento(month),title:'Planejado × real e limites por categoria'}, ic(state.fechamentos[miStr(month)]?'circle-check':'calendar-check','w-4 h-4'),'Fechar mês')],
       vazio ? null : h('button','btn btn-primary',{type:'button',onclick:()=>fileIn.click()}, ic('upload','w-4 h-4'),'Importar extrato'),
       vazio ? null : h('button','btn btn-danger',{type:'button',onclick:()=>{
         if(!confirm(`Apagar TODOS os ${E.linhas.length} lançamentos importados? Não afeta suas despesas e receitas.`)) return;
-        const bk = JSON.stringify(E); E.linhas = []; E.arquivos = []; E.regras = {}; save(); render();
+        const bk = JSON.stringify(E); E.linhas = []; E.arquivos = []; E.regras = {}; E.conciliacoes = {}; save(); render();
         toast('Extrato apagado.','Desfazer',()=>{ Object.assign(state.extrato, JSON.parse(bk)); save(); render(); });
       }}, ic('trash-2','w-4 h-4'),'Apagar extrato')));
   const aviso = !ls.length && mesesComDados.length ? h('div','glass rounded-2xl p-4 flex flex-wrap items-center gap-2 text-sm text-mut shrink-0','Sem lançamentos em '+fmtMes(month)+'. Meses com extrato:',
@@ -2685,7 +2967,7 @@ function render(){
   if(tab==='painel') escBox.replaceChildren(...ESCOPOS.map(([k,l])=>
     h('button','esc',{type:'button',role:'radio','aria-checked':String(k===escopo),title:k==='tudo'?'Tudo: todas as receitas e despesas':k==='pessoal'?'Pessoal: sem a categoria Empresa / Profissional e sem o imposto':'Empresa: só Empresa / Profissional, com a receita medida pelo valor das notas',
       onclick:()=>{ if(escopo!==k){ escopo = k; lsSet('cf-escopo',k); render(); } }}, l)));
-  bkAtualizaUI();
+  bkAtualizaUI(); atualizaLembretes();
   $('#view').replaceChildren(tab==='painel'?viewPainel(): tab==='projecao'?viewProjecao(): tab==='agenda'?viewAgenda(): tab==='receitas'?viewReceitas(): tab==='config'?viewConfig()
     : tab==='compras'?viewCompras(): tab==='reserva'?viewReserva(): tab==='extrato'?viewExtrato(): viewTable(tab));
   if(!animarEntrada){ const raiz = $('#view').firstElementChild; if(raiz) raiz.classList.remove('fade-in'); }
@@ -2788,6 +3070,11 @@ function comandos(){
   ESCOPOS.forEach(([k,l])=>add('Ações',`Painel: ver ${l}`,'escopo pessoal empresa tudo',()=>{ escopo = k; lsSet('cf-escopo',k); irPara('painel'); }));
   add('Ações','Alternar tema claro/escuro','aparencia vidro',()=>{ tema = tema==='vidro' ? 'vidro-escuro' : 'vidro'; lsSet(K_THEME, tema); aplicaTema(true); });
   add('Ações','Recolher ou expandir o menu lateral','barra lateral',()=>$('#sideToggle').click());
+  add('Ações','Lembretes de vencimento','contas vencer atrasadas aviso',()=>modalLembretes());
+  add('Ações','Fechar o mês (planejado × real)','fechamento revisar limites',()=>{ irPara('extrato'); modalFechamento(month); });
+  add('Ações','Conciliar contas com o extrato','conciliacao casar pagar',()=>{ irPara('extrato'); modalConciliar(month); });
+  add('Ações','Regras de categorização do extrato','categorias aprendidas',()=>{ irPara('extrato'); modalRegras(); });
+  add('Ações','Recorrências detectadas no extrato','assinaturas repetidas',()=>{ irPara('extrato'); modalRecorrencias(); });
   add('Ações','Exportar backup (.json)','salvar dados copia',()=>exportJson());
   add('Ações','Bloquear agora','senha trancar sair',()=>bloquear());
   state.despesas.forEach(d=>add('Despesa', d.descricao||'(sem descrição)', [d.categoria,d.sub,d.tipo].filter(Boolean).join(' '), ()=>{ irPara('despesas'); achaLinha('despesas', d.id); }));
