@@ -2348,7 +2348,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-05 k · Tema claro mais suave (menos brilho)';
+const APP_VERSAO = '2026-12-05 l · Dívidas: titular Pessoal ou Empresa';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
@@ -3303,6 +3303,19 @@ let buscaExtrato = '';
 const DIV_CAT = 'Dívidas', DIV_NEG = ['Nenhuma','Serasa','SPC','Serasa e SPC'];
 const isoHoje = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 let divFiltro = 'todas';
+/* Titular: dívida PESSOAL ou da EMPRESA. A da empresa gera despesa na categoria Empresa / Profissional (sub "Dívidas"), então o filtro Pessoal/Empresa do Painel já a separa. */
+const divTit = dv => dv.titular==='Empresa' ? 'Empresa' : 'Pessoal';
+let divTitSel = lsGet('cf-div-tit'); if(!['tudo','pessoal','empresa'].includes(divTitSel)) divTitSel = 'tudo';
+const divLista = () => state.dividas.filter(dv=>divTitSel==='tudo' || divTit(dv).toLowerCase()===divTitSel);
+function divCatDe(dv){
+  if(divTit(dv)==='Empresa'){
+    const c = state.categorias.find(x=>x.nome===EMPRESA);
+    if(c){ if(!c.subs.includes(DIV_CAT)) c.subs.push(DIV_CAT); } else state.categorias.push({ nome:EMPRESA, subs:[DIV_CAT] });
+    return { categoria:EMPRESA, sub:DIV_CAT };
+  }
+  if(!catNomes().includes(DIV_CAT)) state.categorias.push({ nome:DIV_CAT, subs:[] });
+  return { categoria:DIV_CAT, sub:'' };
+}
 function divPlanoInfo(dv){
   const p = dv.plano; if(!p) return null;
   const d = state.despesas.find(x=>x.id===p.despesaId) || null;
@@ -3325,9 +3338,9 @@ function divInfo(dv){
   const st = (base>0 && falta<=0.005) ? 'quitada' : pl ? 'parcelada' : dv.status==='negociando' ? 'negociando' : 'aberta';
   return { pl, base, avulso, pago, falta, st };
 }
-function divResumo(){
+function divResumo(LD = divLista()){
   let base = 0, pago = 0, mensal = 0, vpTotal = 0, fim = null, semPlano = 0, atras = 0;
-  for(const dv of state.dividas){
+  for(const dv of LD){
     const I = divInfo(dv); base += I.base; pago += I.pago;
     if(I.st==='aberta' || I.st==='negociando') semPlano++;
     if(I.pl){ atras += I.pl.atras; if(I.st==='parcelada'){ vpTotal += I.pl.vp; if(I.pl.d && active(despSpan(I.pl.d), month)) mensal += valorMes(I.pl.d, month); if(I.pl.e!=null) fim = fim==null ? I.pl.e : Math.max(fim, I.pl.e); } }
@@ -3363,8 +3376,7 @@ const divCatGarante = () => { if(!catNomes().includes(DIV_CAT)) state.categorias
 function divCriarPlano(dv, o){
   divEncerraPlano(dv, 'Parcelas pagas do plano anterior');
   const antes = round2(sum(dv.pagamentos, x=>num(x.valor))), entrada = round2(o.entrada||0), vp = round2((o.total - entrada)/o.n);
-  divCatGarante();
-  const desp = { id:uid(), descricao:'Dívida · '+dv.credor, categoria:DIV_CAT, sub:'', tipo:'Parcelada', valor:vp, inicio:o.inicio, parcelas:o.n, fim:'', dia:o.dia||null, dividaId:dv.id };
+  const desp = { id:uid(), descricao:'Dívida · '+dv.credor, ...divCatDe(dv), tipo:'Parcelada', valor:vp, inicio:o.inicio, parcelas:o.n, fim:'', dia:o.dia||null, dividaId:dv.id };
   state.despesas.push(desp);
   if(entrada>0) dv.pagamentos.push({ id:uid(), data:isoHoje(), valor:entrada, tipo:'entrada', nota:'Entrada do acordo' });
   dv.base = round2(antes + entrada + vp*o.n);
@@ -3377,7 +3389,7 @@ function divAvista(dv, valor, data, lancar){
   const antes = round2(sum(dv.pagamentos, x=>num(x.valor)));
   dv.pagamentos.push({ id:uid(), data, valor, tipo:'avista', nota:'Pago à vista' });
   dv.base = round2(antes + valor); dv.status = 'aberta';
-  if(lancar){ divCatGarante(); state.despesas.push({ id:uid(), descricao:'Dívida · '+dv.credor+' (à vista)', categoria:DIV_CAT, sub:'', tipo:'Única', valor, inicio:data.slice(0,7), parcelas:null, fim:'', dia:Math.round(num(data.slice(8,10)))||null, dividaId:dv.id }); }
+  if(lancar){ state.despesas.push({ id:uid(), descricao:'Dívida · '+dv.credor+' (à vista)', ...divCatDe(dv), tipo:'Única', valor, inicio:data.slice(0,7), parcelas:null, fim:'', dia:Math.round(num(data.slice(8,10)))||null, dividaId:dv.id }); }
 }
 const divCampo = (lbl, el, dica) => h('label','block', h('span','block text-xs text-mut mb-1.5 font-medium',lbl), el, dica?h('span','block text-[0.68rem] text-dim mt-1',dica):null);
 const divInp = (tipo, v, extra={}) => h('input','fld',{type:tipo, value:v==null?'':v, ...extra});
@@ -3388,6 +3400,7 @@ function modalDivida(dv){
   const fDesc = divInp('text', dv?dv.descricao:'', {placeholder:'Ex.: Cartão, crediário, plano de celular (opcional)'});
   const fNeg = h('select','fld', DIV_NEG.map(x=>h('option',{value:x},x))); fNeg.value = dv ? dv.neg : 'Nenhuma';
   const fNegDe = divInp('month', dv?dv.negDe:'');
+  const fTit = h('select','fld', ['Pessoal','Empresa'].map(x=>h('option',{value:x},x))); fTit.value = dv ? divTit(dv) : (divTitSel==='empresa' ? 'Empresa' : 'Pessoal');
   const fOrig = divInp('number', dv&&dv.original?dv.original:'', {step:'0.01', inputmode:'decimal', placeholder:'opcional'});
   const fVal = divInp('number', dv ? (I.falta||'') : '', {step:'0.01', inputmode:'decimal', placeholder:'0,00', disabled:travado});
   const fObs = divInp('text', dv?dv.obs:'', {placeholder:'opcional'});
@@ -3397,15 +3410,15 @@ function modalDivida(dv){
     if(!fCred.value.trim()) return err.textContent = 'Informe o credor.';
     const v = Number(fVal.value);
     if(!travado && !(v>0)) return err.textContent = 'Informe quanto você deve hoje.';
-    const o = { credor:fCred.value.trim(), descricao:fDesc.value.trim(), neg:fNeg.value, negDe:fNeg.value==='Nenhuma' ? '' : fNegDe.value, original:fOrig.value===''?0:Math.max(0,Number(fOrig.value)), obs:fObs.value.trim() };
+    const o = { titular:fTit.value, credor:fCred.value.trim(), descricao:fDesc.value.trim(), neg:fNeg.value, negDe:fNeg.value==='Nenhuma' ? '' : fNegDe.value, original:fOrig.value===''?0:Math.max(0,Number(fOrig.value)), obs:fObs.value.trim() };
     if(novo){ state.dividas.push({ id:uid(), ...o, base:round2(v), status:'aberta', pagamentos:[], plano:null }); toast('Dívida registrada. Ela fica fora do orçamento até você planejar o pagamento.'); }
-    else { Object.assign(dv, o); if(!travado) dv.base = round2(I.avulso + v); if(dv.plano) state.despesas.forEach(d=>{ if(d.id===dv.plano.despesaId) d.descricao = 'Dívida · '+dv.credor; }); toast('Dívida atualizada.'); }
+    else { Object.assign(dv, o); if(!travado) dv.base = round2(I.avulso + v); if(dv.plano) state.despesas.forEach(d=>{ if(d.id===dv.plano.despesaId){ d.descricao = 'Dívida · '+dv.credor; Object.assign(d, divCatDe(dv)); } }); toast('Dívida atualizada.'); }
     save(); closeModal(); render();
   };
   openModal([novo?'Nova dívida':'Editar dívida','max-w-xl'],
     h('form','space-y-3.5',{onsubmit:salvar},
       h('div','grid sm:grid-cols-2 gap-3.5',
-        divCampo('Credor', fCred), divCampo('Descrição', fDesc),
+        divCampo('Credor', fCred), divCampo('Titular', fTit), divCampo('Descrição', fDesc),
         divCampo('Negativada em', fNeg), divCampo('Desde (mês)', fNegDe, 'Opcional. Ajuda a lembrar dos 5 anos.'),
         divCampo('Valor original (R$)', fOrig, 'Opcional.'),
         divCampo(novo ? 'Quanto você deve hoje (R$)' : 'Quanto falta pagar (R$)', fVal, travado ? 'Com plano ou quitada, o valor muda pelo plano de pagamento.' : 'Com juros e multa, como o credor informou.')),
@@ -3496,6 +3509,7 @@ function divCard(dv){
       h('div','min-w-0',
         h('div','flex items-center gap-2 flex-wrap', h('span','font-semibold text-[0.9rem]',dv.credor),
           neg ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-coral/10 text-coral ring-coral/25',dv.neg) : null,
+          divTit(dv)==='Empresa' ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-fg/[0.06] ring-fg/10 text-mut','Empresa') : null,
           cincoAnos ? h('span','text-[0.64rem] text-dim',{title:'O CDC (art. 43, § 1º) limita a 5 anos o período de informações negativas nos cadastros. Isso não faz a dívida deixar de existir.'},'negativada há mais de 5 anos: confira se ainda consta') : null),
         h('div','text-[0.72rem] text-dim mt-0.5', ...info.flatMap((x,i)=>i?[' · ',x]:[x]))),
       h('span',`rounded-full px-2.5 py-1 text-[0.7rem] font-semibold ring-1 whitespace-nowrap ${stChip[0]}`,stChip[1])),
@@ -3512,9 +3526,9 @@ function divCard(dv){
           const snap = divSnap(); if(dv.plano) divEncerraPlano(dv,''); state.dividas = state.dividas.filter(x=>x!==dv); save(); render(); toast('Dívida excluída.','Desfazer',divDesfaz(snap));
         }}, ic('trash-2','w-3.5 h-3.5')))));
 }
-function divRecentes(){
+function divRecentes(LD){
   const out = [];
-  for(const dv of state.dividas){
+  for(const dv of LD){
     for(const x of dv.pagamentos) out.push({ k:(mi((x.data||'').slice(0,7))||0)*100 + (Number((x.data||'').slice(8,10))||0), nome:dv.credor, det:`${x.tipo==='avista'?'à vista':x.tipo==='entrada'?'entrada':x.tipo==='plano'?'plano anterior':'pagamento'} · ${dataBR(x.data).slice(0,5)}`, v:num(x.valor) });
     const pl = divPlanoInfo(dv);
     if(pl && pl.s!=null) for(let i=0;i<pl.n;i++) if(ehPago(dv.plano.despesaId, pl.s+i)) out.push({ k:(pl.s+i)*100 + (pl.dia||0), nome:dv.credor, det:`parcela ${i+1}/${pl.n} · ${fmtMesCurto(pl.s+i)}`, v:pl.vp });
@@ -3523,11 +3537,13 @@ function divRecentes(){
 }
 function viewDividas(){
   const desfeitos = divSincroniza(); if(desfeitos) setTimeout(()=>toast('Uma despesa de parcelamento foi apagada: a dívida voltou para "Negociando" (o que já foi pago continua registrado).'), 400);
-  const R = divResumo(), L = state.dividas;
+  const L = divLista(), R = divResumo(L);
   const lista = L.filter(dv=>{ const st = divInfo(dv).st; return divFiltro==='todas' || (divFiltro==='abertas' ? st!=='quitada' : st==='quitada'); })
     .sort((a,b)=>{ const sa = divInfo(a), sb = divInfo(b); return (sa.st==='quitada')-(sb.st==='quitada') || sb.falta-sa.falta; });
   const filtro = h('div','ctl',{role:'radiogroup','aria-label':'Filtrar dívidas'}, [['todas','Todas'],['abertas','Em aberto'],['quitadas','Quitadas']].map(([k,l])=>
     h('button','esc !h-6 !px-2 !text-[0.7rem]',{type:'button',role:'radio','aria-checked':String(divFiltro===k),onclick:()=>{ if(divFiltro!==k){ divFiltro = k; render(); } }}, l)));
+  const titSel = h('div','ctl',{role:'radiogroup','aria-label':'Titular das dívidas'}, ESCOPOS.map(([k,l])=>
+    h('button','esc !h-6 !px-2 !text-[0.7rem]',{type:'button',role:'radio','aria-checked':String(divTitSel===k),onclick:()=>{ if(divTitSel!==k){ divTitSel = k; lsSet('cf-div-tit',k); render(); } }}, l)));
   const cab = h('div','flex flex-wrap items-end justify-between gap-3 shrink-0',
     h('div','max-w-[70ch]', h('div','flex items-center gap-2 text-lg font-semibold tracking-tight', ic('landmark','w-5 h-5 text-mut'),'Dívidas'),
       h('p','text-sm text-mut mt-1','Dívidas que você já tem (Serasa, SPC, cobranças antigas). Ficam fora do orçamento até você escolher parcelar: aí as parcelas entram em Despesas.')),
@@ -3544,13 +3560,13 @@ function viewDividas(){
       kpi('Parcelas no orçamento', brl(R.mensal)+'/mês', `em ${fmtMesCurto(month)} · já em Despesas`), kpi('Parcelas acabam', R.fim!=null ? fmtMes(R.fim) : '—', R.fim!=null && R.vpTotal>0 ? `libera ${brl(R.vpTotal)}/mês` : 'sem parcelamento')));
   const vazio = h('div','flex-1 grid place-items-center text-center p-6', h('div','max-w-sm',
     h('span','chip chip-gray mx-auto !w-11 !h-11 !rounded-2xl mb-3', ic('landmark','!w-5 !h-5')),
-    h('div','font-semibold text-[0.95rem]', L.length ? 'Nenhuma dívida neste filtro' : 'Nenhuma dívida registrada'),
-    h('p','text-sm text-mut mt-1', L.length ? 'Troque o filtro acima.' : 'Registre o que você deve (Serasa, SPC, dívidas antigas) para acompanhar os pagamentos. Nada disso entra no orçamento até você parcelar.'),
-    L.length ? null : h('div','mt-4', h('button','btn btn-primary',{type:'button',onclick:()=>modalDivida(null)}, ic('plus','w-4 h-4'),'Registrar dívida'))));
-  const principal = h('section','glass rounded-2xl p-4 flex flex-col min-h-0 overflow-hidden', cardTitle('list','Suas dívidas', filtro),
+    h('div','font-semibold text-[0.95rem]', state.dividas.length ? 'Nenhuma dívida neste filtro' : 'Nenhuma dívida registrada'),
+    h('p','text-sm text-mut mt-1', state.dividas.length ? 'Troque o filtro acima.' : 'Registre o que você deve (Serasa, SPC, dívidas antigas) para acompanhar os pagamentos. Nada disso entra no orçamento até você parcelar.'),
+    state.dividas.length ? null : h('div','mt-4', h('button','btn btn-primary',{type:'button',onclick:()=>modalDivida(null)}, ic('plus','w-4 h-4'),'Registrar dívida'))));
+  const principal = h('section','glass rounded-2xl p-4 flex flex-col min-h-0 overflow-hidden', cardTitle('list','Suas dívidas', h('div','flex items-center gap-2 flex-wrap justify-end', titSel, filtro)),
     lista.length ? h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-2.5 fade-b', lista.map(divCard)) : vazio);
   const linha = (a, b, cls='') => h('div','flex items-center justify-between gap-2', h('span','text-mut',a), h('b',`num ${cls}`,b));
-  const rec = divRecentes();
+  const rec = divRecentes(L);
   const lateral = h('aside','flex flex-col gap-4 min-h-0 xl:overflow-y-auto scroll-thin',
     h('section','glass rounded-2xl p-4 shrink-0', cardTitle('calendar-clock','Quando fico livre'),
       h('div','flex flex-col gap-2 text-[0.78rem]',
@@ -3592,7 +3608,7 @@ function contextoIA(){
   if(maiores.length) L.push('Maiores contas do mês: '+maiores.join('; ')+'.');
   const prox = []; for(let i=1;i<=5;i++){ const s = summary(m+i); prox.push(`${fmtMesCurto(m+i)}: ${R(s.comprometido)} comprometido de ${R(s.receita)} (${s.p==null?'—':pct(s.p)})`); }
   L.push('Próximos meses: '+prox.join('; ')+'.');
-  if(state.dividas.length){ const D = divResumo(); L.push(`DÍVIDAS (fora do orçamento até virarem parcelamento): progresso de quitação ${D.score}/100 (pago ${R(D.pago)} de ${R(D.base)}); falta ${R(D.falta)}. `+state.dividas.map(dv=>{ const I = divInfo(dv); return `${dv.credor}${dv.neg&&dv.neg!=='Nenhuma'?' ('+dv.neg+')':''}: ${I.st}, falta ${R(I.falta)}${I.pl?`, parcela ${R(I.pl.vp)} (${I.pl.pagas}/${I.pl.n} pagas)`:''}`; }).join('; ')+'.'); }
+  if(state.dividas.length){ const D = divResumo(state.dividas); L.push(`DÍVIDAS (fora do orçamento até virarem parcelamento): progresso de quitação ${D.score}/100 (pago ${R(D.pago)} de ${R(D.base)}); falta ${R(D.falta)}. `+state.dividas.map(dv=>{ const I = divInfo(dv); return `${dv.credor}${divTit(dv)==='Empresa'?' [empresa]':''}${dv.neg&&dv.neg!=='Nenhuma'?' ('+dv.neg+')':''}: ${I.st}, falta ${R(I.falta)}${I.pl?`, parcela ${R(I.pl.vp)} (${I.pl.pagas}/${I.pl.n} pagas)`:''}`; }).join('; ')+'.'); }
   const E = state.extrato.linhas;
   if(!E.length){ L.push('EXTRATO: nenhum extrato importado ainda (sem dados de gastos reais, estabelecimentos ou Pix).'); return L.join('\n'); }
   const a = m-2, ls = gastosEntre(a, m), tot = round2(sum(ls, gastoDe));
