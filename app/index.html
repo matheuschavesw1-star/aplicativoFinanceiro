@@ -240,9 +240,8 @@ body{ font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display
 .fit-2rows{ height:100%; grid-template-rows:auto minmax(0,1fr); }
 .fit-3rows{ height:100%; grid-template-rows:auto auto minmax(0,1fr); }
 .fit-1row{ height:100%; grid-template-rows:minmax(0,1fr); }
-.fit-painel{ height:100%; grid-template-rows:minmax(0,1.05fr) minmax(0,1fr) minmax(0,1fr); }
-.fit-painel-l{ grid-template-rows:minmax(0,1.1fr) minmax(0,.62fr) minmax(0,1fr); }
-@media (max-width:1023px), (max-height:639px){ .fit-2rows,.fit-3rows,.fit-1row,.fit-painel{ height:auto; grid-template-rows:none; } .fit-painel-l{ grid-template-rows:none; } .app{ height:auto; min-height:100vh; overflow:visible; } }
+.fit-painel-b{ height:100%; grid-template-rows:minmax(8.75rem,.27fr) minmax(0,1fr); }
+@media (max-width:1023px), (max-height:639px){ .fit-2rows,.fit-3rows,.fit-1row{ height:auto; grid-template-rows:none; } .fit-painel-b{ height:auto; grid-template-rows:none; } .app{ height:auto; min-height:100vh; overflow:visible; } }
 /* títulos das páginas vão para a barra de cima; os de dentro some */
 main .text-lg.font-semibold{ display:none; }
 /* botões, campos e controles */
@@ -851,7 +850,7 @@ function lineRow(label, value, receita, from, to, dim, opt={}){
       h('span','num text-[0.6875rem] px-1 py-0.5 rounded bg-fg/[0.06] text-mut text-center', receita>0?pct(value/receita):'—')));
 }
 /* ═════════════ PAINEL (tela fixa) ═════════════ */
-function gauge(S){
+function gauge(S, mini=false){
   const P = state.params, T = TONE[S.st];
   const SIZE = 232, c = SIZE/2, r = 88, sw = 14;
   const C = 2*Math.PI*r, L = C*0.75;
@@ -870,8 +869,8 @@ function gauge(S){
     g.append(sv('line',{x1:c+r+sw/2+3,y1:c,x2:c+r+sw/2+9,y2:c,style:'stroke:rgb(var(--fg) / .5)','stroke-width':1.6,'stroke-linecap':'round'}));
     svg.append(g);
   }
-  svg.append(sv('text',{x:c,y:c+8,'text-anchor':'middle',style:'font-size:46px;font-weight:600;fill:rgb(var(--fg));letter-spacing:-.03em;font-variant-numeric:tabular-nums'}, S.p==null?'n/d':pct(S.p)),
-    sv('text',{x:c,y:c+31,'text-anchor':'middle',style:'font-size:12px;fill:rgb(var(--mut))'}, 'da receita comprometida'));
+  svg.append(sv('text',{x:c,y:c+(mini?12:8),'text-anchor':'middle',style:`font-size:${mini?50:46}px;font-weight:600;fill:rgb(var(--fg));letter-spacing:-.03em;font-variant-numeric:tabular-nums`}, S.p==null?'n/d':pct(S.p)),
+    mini ? null : sv('text',{x:c,y:c+31,'text-anchor':'middle',style:'font-size:12px;fill:rgb(var(--mut))'}, 'da receita comprometida'));
   return svg;
 }
 
@@ -882,11 +881,11 @@ function kpiCell(icon, label, value, sub, cls=''){
     sub ? h('div','text-[0.7rem] text-dim truncate', sub) : null);
 }
 
-function parcPills(k, n){
+function parcPills(k, n, fino=false){
   if(!n) return null;
   if(n>24) return h('div','track !h-1.5 flex-1', h('div','fill',{style:`width:${k/n*100}%;background:rgb(var(--indigo))`}));
   return h('div','flex gap-1 flex-1', Array.from({length:n},(_,i)=>
-    h('span',`h-2.5 flex-1 rounded-full ${i<k?'bg-indigo':'bg-fg/[0.07] ring-1 ring-inset ring-line'}`,{title:i<k?`Parcela ${i+1}: paga/atual`:`Parcela ${i+1}: futura`})));
+    h('span',`${fino?'h-1.5':'h-2.5'} flex-1 rounded-full ${i<k?'bg-indigo':'bg-fg/[0.07] ring-1 ring-inset ring-line'}`,{title:i<k?`Parcela ${i+1}: paga/atual`:`Parcela ${i+1}: futura`})));
 }
 
 function miniProjecao(esc='tudo'){
@@ -980,6 +979,7 @@ function gerarInsights(m, esc='tudo'){
   return out.sort((a,b)=>b.peso-a.peso);
 }
 let pagoAba = null;        // cartão "Pagamentos do mês": 'pago' | 'falta' (null = automático: "Já pago" se houver algo pago, senão "A pagar")
+let topGastosAba = 'cat';   // cartão Onde mais gastei: 'cat' | 'loja'
 let painelModo = 'cat';   // cartão da esquerda embaixo: 'cat' (categorias) | 'top' (maiores gastos)
 function insightsCard(n=6, compacto=false){
   const lista = gerarInsights(month, escopo).slice(0,n);
@@ -1024,6 +1024,29 @@ function comprasPlanejadas(){
     return { c, mes:s0, sobra:r.sobra, ok:r.ok, viavel };
   });
 }
+/* painel "Compras planejadas" da aba Compras: cada item pendente com "cabe / não cabe" no orçamento do mês planejado */
+function painelComprasPlanejadas(){
+  const cps = comprasPlanejadas();
+  const val = v => h('span','num text-fg font-medium', h('span','pv', brl(v)));
+  const nCabe = cps.filter(x=>x.ok).length;
+  return h('section','glass rounded-2xl px-4 py-3.5',
+    h('div','flex items-baseline justify-between gap-2 mb-2.5 flex-wrap',
+      h('span','text-[0.95rem] font-semibold','Compras planejadas'),
+      cps.length ? h('span','text-[0.72rem] text-dim', `${nCabe} de ${cps.length} ${cps.length===1?'cabe':'cabem'} no orçamento do mês planejado`) : null),
+    cps.length
+      ? h('div','grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3', cps.map(x=>{
+          const c = x.c, n = compraN(c);
+          return h('div','rounded-xl px-3 py-2 bg-white/[.03] ring-1 ring-inset ring-hair min-w-0',{title:c.item||'Compra'},
+            h('div','flex items-start justify-between gap-2',
+              h('span','text-[0.84rem] font-medium leading-tight min-w-0 truncate',c.item||'Compra'),
+              h('span',`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[0.62rem] font-semibold whitespace-nowrap shrink-0 ${x.ok?'chip-green':'chip-orange'}`, ic(x.ok?'circle-check':'triangle-alert','w-3 h-3'), x.ok?'cabe':'não cabe')),
+            h('div','text-[0.72rem] text-dim mt-0.5', `${c.prioridade||'Média'} · ${fmtMesCurto(x.mes)} · `, h('span','num',h('span','pv',brl(compraPorMes(c)))), n>1?`/mês × ${n}`:' à vista'),
+            h('div','text-[0.72rem] text-mut leading-snug', x.ok
+              ? ['sobram ', val(x.sobra), ' no mês']
+              : ['faltam ', val(-x.sobra), x.viavel!=null ? ` · cabe em ${fmtMesCurto(x.viavel)}` : ' · nenhum mês em 12 comporta']));
+        }))
+      : h('div','text-sm text-dim py-3','Sem compras planejadas. Cadastre abaixo e o app mostra se cada uma cabe no orçamento.'));
+}
 /* gasto real do extrato × planejado, por categoria (só categorias com gasto no extrato do mês) */
 function desviosReais(m, S){
   const ls = linhasDoMes(m); if(!ls.length) return null;
@@ -1039,83 +1062,86 @@ function miniRow(label, value, receita, opt={}){
       h('span','num text-[0.78rem] shrink-0 flex items-baseline', h('span',`pv ${opt.sub?'text-mut':'font-medium'}`,brl(value)), h('span','text-[0.66rem] text-dim ml-1.5 w-[2.9rem] text-right', receita>0?pct(value/receita):'—'))),
     h('div','track !h-1 mt-[3px]', h('div','fill',{style:`width:${w}%;background:linear-gradient(90deg, rgb(var(--indigo) / .55), rgb(var(--cyan)))`})));
 }
+/* resumo dos maiores gastos do mês a partir do extrato importado (só conta; nada estimado) */
+function topGastosMes(m){
+  const ls = gastosEntre(m, m), total = round2(sum(ls, gastoDe));
+  const cats = [...somaPor(ls, l=>l.cat).entries()].filter(([,e])=>e.v>0).sort((a,b)=>b[1].v-a[1].v).map(([nome,e])=>({ nome, v:e.v, n:e.n }));
+  const lojas = [...somaPor(ls, chaveLoja).values()].filter(e=>e.v>0).sort((a,b)=>b.v-a.v).map(e=>({ nome:nomeLoja(e), v:e.v, n:e.n }));
+  return { ls, total, cats, lojas };
+}
 function viewPainel(){
   if(!state.receitas.length && !state.despesas.length) return viewComecar();
   const S = summary(month, escopo), T = TONE[S.st];
-  /* grade 12 colunas: esquerda (8) = [Saldo livre · Mês mais apertado] / [Próximos 6 meses] / [Parcelas · Compras planejadas]; direita (4) = Pagamentos do mês e Por categoria, de alturas iguais */
-  const root = h('div','grid grid-cols-1 lg:grid-cols-12 gap-4 fit-1row fade-in [&>*]:min-w-0');
-  const esq = h('div','lg:col-span-8 grid grid-cols-1 lg:grid-cols-8 gap-4 fit-painel-l min-h-0 [&>*]:min-w-0'), dir = h('div','lg:col-span-4 flex flex-col gap-4 min-h-0 [&>*]:min-w-0');
-  root.append(esq, dir);
-  const card = (cls, ...kids) => h('section',`glass rounded-2xl p-4 flex flex-col min-h-0 overflow-hidden ${cls}`, ...kids);
-  const titulo = (txt, right) => h('div','flex items-baseline justify-between gap-2 mb-1.5 shrink-0', h('span','text-[0.95rem] font-semibold',txt), right||null);
+  const card = (cls, ...kids) => h('section',`glass rounded-2xl px-3.5 py-3 flex flex-col min-h-0 overflow-hidden max-lg:min-h-[11rem] ${cls}`, ...kids);
+  const titulo = (txt, right) => h('div','flex items-baseline justify-between gap-2 mb-1.5 shrink-0', h('span','text-[0.9rem] font-semibold',txt), right||null);
   const linkBtn = (txt, fn) => h('button','text-[0.7rem] text-dim hover:text-fg underline underline-offset-2',{type:'button',onclick:fn}, txt);
+  const vazio = txt => h('div','flex-1 grid place-items-center text-sm text-dim text-center px-2', txt);
+  const rolagem = (...kids) => h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-2 fade-b', ...kids);
 
-  /* ── Linha 1 · Saldo livre | Mês mais apertado ── */
+  /* ── Saldo livre (compacto) ── */
   const RI = reservaInfo();
-  const reservaLinha = RI.R.historico.length ? h('button','mt-1.5 text-left text-[0.74rem] text-mut hover:text-fg w-fit',{type:'button',title:'Abrir a Reserva',onclick:()=>irPara('reserva')}, ic('piggy-bank','w-3.5 h-3.5 inline -mt-0.5 mr-1'),'Reserva ',h('span','num text-fg font-medium',h('span','pv',brl(RI.saldo))), ' · cobre '+fmtMeses(RI.cobertura)+(fmtMeses(RI.cobertura)==='1'?' mês':' meses')) : null;
+  const reservaBtn = RI.R.historico.length ? h('button','text-mut hover:text-fg whitespace-nowrap',{type:'button',title:'Abrir a Reserva',onclick:()=>irPara('reserva')}, ic('piggy-bank','w-3.5 h-3.5 inline -mt-0.5 mr-1'),'Reserva ',h('span','num text-fg font-medium',h('span','pv',brl(RI.saldo))), ' · cobre '+fmtMeses(RI.cobertura)+(fmtMeses(RI.cobertura)==='1'?' mês':' meses')) : null;
   const totalRef = Math.max(S.receita, S.comprometido);
   const segs = [
-    ['Fixas', S.porTipo.Fixa||0, '--indigo', 1],
-    ['Parceladas', S.porTipo.Parcelada||0, '--indigo', .42],
-    ['Únicas', S.porTipo['Única']||0, '--dim', 1],
-    ['Imposto', S.tax.imposto, '--amber', 1],
-    ['Livre', Math.max(0,S.saldo), '--mint', 1]
+    ['Fixas', S.porTipo.Fixa||0, '--indigo', 1], ['Parceladas', S.porTipo.Parcelada||0, '--indigo', .42], ['Únicas', S.porTipo['Única']||0, '--dim', 1],
+    ['Imposto', S.tax.imposto, '--amber', 1], ['Livre', Math.max(0,S.saldo), '--mint', 1]
   ].filter(s=>s[1]>0);
-  esq.append(h('section','glass rounded-2xl p-5 lg:col-span-5 overflow-hidden flex flex-col',
-    h('div','flex items-stretch justify-between gap-4 flex-1 min-h-0',
-      h('div','flex flex-col min-w-0 justify-center',
+  const mkSaldo = cls => h('section',`glass rounded-2xl px-4 py-3 overflow-hidden flex flex-col justify-between gap-1.5 min-h-0 max-lg:min-h-[9rem] ${cls}`,
+    h('div','flex items-center justify-between gap-3 min-h-0 flex-1',
+      h('div','min-w-0 flex flex-col justify-center gap-1',
         h('div','flex items-center gap-2 flex-wrap', h('div','eyebrow','Saldo livre · '+fmtMes(month)+(escopo!=='tudo'?' · '+rotuloEscopo():'')), pill(S.st, STATUS_TXT[S.st].badge)),
-        h('div','mt-1.5', heroMoney(S.saldo, `text-[2.9rem] font-bold ${S.saldo>=0?'text-mint':'text-coral'}`)),
-        h('p','mt-1.5 text-[0.8rem] text-mut leading-snug text-pretty', S.receita>0 ? `Sobra após ${brl(S.comprometido)} comprometidos da receita de ${brl(S.receita)}.` : 'Nenhuma receita cadastrada para este mês.'), reservaLinha),
-      h('div','w-[9.5rem] shrink-0 hidden sm:flex flex-col items-center min-h-0',
-        h('div','flex-1 min-h-[5.5rem] w-full', gauge(S)),
-        h('div',`text-[0.72rem] font-semibold text-center leading-tight ${T.text}`, STATUS_TXT[S.st].frase))),
-    h('div','pt-2.5 shrink-0',
-      h('div','flex gap-[3px] h-2.5',{role:'img','aria-label':'Composição da receita do mês: '+(segs.map(([l,v])=>`${l} ${brl(v)}`).join('; ')||'sem dados')},
+        h('div','', heroMoney(S.saldo, `text-[2.3rem] font-bold ${S.saldo>=0?'text-mint':'text-coral'}`))),
+      h('div','w-[5.2rem] h-[4.4rem] shrink-0 hidden sm:block',{title:STATUS_TXT[S.st].frase}, gauge(S, true))),
+    h('p','text-[0.74rem] text-mut leading-snug text-pretty shrink-0', S.receita>0 ? `Sobra após ${brl(S.comprometido)} comprometidos da receita de ${brl(S.receita)}` : 'Nenhuma receita cadastrada para este mês', reservaBtn ? ' · ' : '.', reservaBtn),
+    h('div','shrink-0',
+      h('div','flex gap-[3px] h-2',{role:'img','aria-label':'Composição da receita do mês: '+(segs.map(([l,v])=>`${l} ${brl(v)}`).join('; ')||'sem dados')},
         segs.length ? segs.map(([l,v,c,o])=>h('div','h-full rounded-[5px] first:rounded-l-full last:rounded-r-full',{title:`${l}: ${brl(v)}`,style:`flex:${v/totalRef} 1 0;background:rgb(var(${c}) / ${o})`})) : h('div','h-full w-full rounded-full bg-fg/[0.07]')),
-      h('div','mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[0.7rem] text-mut',
-        segs.map(([l,v,c,o])=>h('div','flex items-center gap-1.5',{title:`${l}: ${brl(v)}`}, h('span','w-2 h-2 rounded-full',{style:`background:rgb(var(${c}) / ${o})`}), l))))));
-  /* mês mais apertado entre os próximos 12 */
+      h('div','mt-1 flex flex-wrap gap-x-3 text-[0.66rem] text-mut',
+        segs.map(([l,v,c,o])=>h('div','flex items-center gap-1',{title:`${l}: ${brl(v)}`}, h('span','w-1.5 h-1.5 rounded-full',{style:`background:rgb(var(${c}) / ${o})`}), l)))));
+
+  /* ── Próximos 6 meses (com o mês mais apertado como selo) ── */
   const ap = mesApertado(escopo);
-  esq.append(card('lg:col-span-3',
-    titulo('Mês mais apertado', linkBtn('Projeção', ()=>irPara('projecao'))),
-    ap ? [
-      h('div','flex items-center gap-2 flex-wrap', h('span',`text-[1.7rem] font-bold leading-none ${TONE[ap.st].text}`, fmtMesCurto(ap.m)), pill(ap.st, STATUS_TXT[ap.st].badge)),
-      h('div','mt-2 num text-[0.95rem] font-semibold', `${pct(ap.p)} comprometido`),
-      h('div','text-[0.74rem] text-mut', 'sobram ', h('span','num text-fg font-medium', h('span','pv', brl(ap.saldo)))),
-      h('div','mt-3 shrink-0',
-        h('div','track relative !h-2', h('div','fill',{style:`width:${Math.min(100,ap.p*100)}%;background:linear-gradient(90deg, rgb(var(${TONE[ap.st].a})), rgb(var(${TONE[ap.st].b})))`}),
-          [state.params.limAtencao, state.params.limCritico].map(f=>h('i','absolute -top-0.5 -bottom-0.5 w-px bg-fg/50',{style:`left:${Math.min(100,f*100)}%`}))),
-        h('div','mt-1 flex justify-between text-[0.64rem] text-dim', h('span','',`atenção ${Math.round(state.params.limAtencao*100)}%`), h('span','',`crítico ${Math.round(state.params.limCritico*100)}%`))),
-      h('div','mt-auto pt-2 text-[0.7rem] text-dim', S.p==null ? 'entre os próximos 12 meses' : (()=>{ const dp = Math.round((ap.p-S.p)*100); return `${dp===0?'igual a':(dp>0?'+':'−')+Math.abs(dp)+' pontos vs.'} ${fmtMesCurto(month)} · entre os próximos 12 meses`; })())
-    ] : h('div','flex-1 grid place-items-center text-sm text-dim text-center','Sem receita cadastrada nos próximos 12 meses.')));
+  const mkSeis = cls => card(cls,
+    h('div','flex items-center justify-between gap-2 mb-1 shrink-0 flex-wrap', h('span','text-[0.9rem] font-semibold','Próximos 6 meses'),
+      h('div','flex items-center gap-3 text-[0.66rem] text-dim',
+        ap ? h('button',`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ring-1 ${TONE[ap.st].bg} ${TONE[ap.st].text} ${TONE[ap.st].ring}`,{type:'button',title:`Mês mais apertado entre os próximos 12: ${fmtMesLongo(ap.m)}, ${pct(ap.p)} da receita comprometida. Clique para abrir a Projeção.`,onclick:()=>irPara('projecao')}, ic('triangle-alert','w-3 h-3'), 'mais apertado: '+fmtMesCurto(ap.m)+' · '+pct(ap.p)) : null,
+        h('div','hidden 2xl:flex items-center gap-2.5',
+          h('span','flex items-center gap-1',h('i','w-2 h-2 rounded-sm',{style:'background:rgb(var(--indigo))'}),'Fixas'),
+          h('span','flex items-center gap-1',h('i','w-2 h-2 rounded-sm',{style:'background:rgb(var(--indigo) / .42)'}),'Parcelas'),
+          h('span','flex items-center gap-1',h('i','w-2 h-2 rounded-sm',{style:'background:rgb(var(--amber))'}),'Imposto'),
+          h('span','flex items-center gap-1',h('i','w-3 border-t-2 border-dashed border-income'),'Receita')))),
+    miniProjecao(escopo));
 
-  /* ── Linha 2 · Próximos 6 meses ── */
-  esq.append(card('lg:col-span-8',
-    h('div','flex items-center justify-between gap-2 mb-1.5 shrink-0', h('span','text-[0.95rem] font-semibold','Próximos 6 meses'),
-      h('div','hidden sm:flex items-center gap-2.5 text-[0.66rem] text-dim',
-        h('span','flex items-center gap-1',h('i','w-2 h-2 rounded-sm',{style:'background:rgb(var(--indigo))'}),'Fixas'),
-        h('span','flex items-center gap-1',h('i','w-2 h-2 rounded-sm',{style:'background:rgb(var(--indigo) / .42)'}),'Parcelas'),
-        h('span','flex items-center gap-1',h('i','w-2 h-2 rounded-sm',{style:'background:rgb(var(--amber))'}),'Imposto'),
-        h('span','flex items-center gap-1',h('i','w-3 border-t-2 border-dashed border-income'),'Receita'))),
-    miniProjecao(escopo)));
+  /* ── Onde mais gastei (extrato importado) ── */
+  const TG = topGastosMes(month);
+  const mkGastei = cls => {
+    const lista = topGastosAba==='loja' ? TG.lojas : TG.cats;
+    const abasG = h('div','ctl',{role:'radiogroup','aria-label':'Ver por'}, [['cat','Categorias'],['loja','Lojas']].map(([k,l])=>
+      h('button','esc !h-6 !px-2 !text-[0.7rem]',{type:'button',role:'radio','aria-checked':String(topGastosAba===k),onclick:()=>{ if(topGastosAba!==k){ topGastosAba = k; render(); } }}, l)));
+    return card(cls,
+      h('div','flex items-center justify-between gap-2 mb-1.5 shrink-0 flex-wrap', h('span','text-[0.9rem] font-semibold','Onde mais gastei'), TG.ls.length ? abasG : linkBtn('Gastos', ()=>irPara('extrato'))),
+      TG.ls.length
+        ? [h('div','shrink-0 text-[0.66rem] text-dim mb-1',`${TG.ls.length} lançamentos do extrato · total `, h('span','num pv',brl(TG.total)), ' · ', linkBtn('ver análise', ()=>irPara('extrato'))),
+           rolagem(lista.slice(0,10).map(x=>h('div','shrink-0',miniRow(x.nome, x.v, TG.total, { title:`${x.nome}: ${brl(x.v)} em ${x.n} lançamento(s)` }))))]
+        : vazio(state.extrato.linhas.length ? 'Sem lançamentos do extrato neste mês.' : ['Importe o extrato na aba Gastos para ver onde você gastou mais.', h('div','mt-2', h('button','btn btn-primary !h-8 !text-[0.78rem]',{type:'button',onclick:()=>irPara('extrato')}, ic('upload','w-3.5 h-3.5'),'Importar extrato'))]));
+  };
 
-  /* ── Por categoria | Maiores | Planejado × real (coluna direita, 2 linhas de altura) ── */
+  /* ── Por categoria | Maiores | Planejado × real ── */
   const DV = desviosReais(month, S);
   if(painelModo==='real' && !DV) painelModo = 'cat';
-  const lista = h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-1.5 fade-b');
+  const lista = h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-1 fade-b');
   lista.scrollTop = scrollCat;
   lista.addEventListener('scroll', ()=>{ scrollCat = lista.scrollTop; }, {passive:true});
   const cats = [...S.porCat.entries()].map(([nome,e])=>({ nome, e })).sort((a,b)=>b.e.v-a.e.v);
   if(painelModo==='top'){
     const itens = S.rows.filter(x=>x.v>0).map(x=>({ n:x.d.descricao||'(sem descrição)', v:x.v }));
     if(S.tax.imposto>0) itens.push({ n:'Imposto s/ nota', v:S.tax.imposto });
-    const maiores = itens.sort((a,b)=>b.v-a.v).slice(0,12);
+    const maiores = itens.sort((a,b)=>b.v-a.v).slice(0,14);
     if(maiores.length) maiores.forEach(x=>lista.append(h('div','shrink-0', miniRow(x.n, x.v, S.receita))));
     else lista.append(h('div','flex-1 grid place-items-center text-sm text-dim','Sem gastos neste mês.'));
   } else if(painelModo==='real'){
     lista.append(h('div','shrink-0 px-1 pb-1 text-[0.66rem] text-dim leading-snug','Só categorias com lançamentos no extrato; num mês em andamento o real ainda tende a ficar abaixo do planejado.'));
-    DV.slice(0,12).forEach(x=>lista.append(h('div','shrink-0 px-1 py-1 flex items-center justify-between gap-2 min-w-0',{title:`${x.c}: real ${brl(x.r)} · planejado ${brl(x.p)}`},
+    DV.slice(0,14).forEach(x=>lista.append(h('div','shrink-0 px-1 py-1 flex items-center justify-between gap-2 min-w-0',{title:`${x.c}: real ${brl(x.r)} · planejado ${brl(x.p)}`},
       h('div','min-w-0', h('div','truncate text-[0.78rem] text-fg/90', x.c), h('div','text-[0.66rem] text-dim truncate','real ', h('span','pv num text-mut',brl(x.r)), ' · plan. ', h('span','pv num',brl(x.p)))),
       h('span',`num text-[0.72rem] font-semibold shrink-0 rounded-md px-1.5 py-0.5 ${x.d>0.005?'chip-red':x.d<-0.005?'chip-green':'chip-gray'}`, h('span','pv', (x.d>0.005?'+ ':x.d<-0.005?'− ':'') + brl(Math.abs(x.d)))))));
   } else cats.forEach(({nome, e})=>{
@@ -1133,7 +1159,7 @@ function viewPainel(){
     const cab = h('div',`select-none ${pode?'cursor-pointer':''}`,
       pode ? {role:'button',tabindex:'0','aria-expanded':String(abre)} : {},
       miniRow(h('span','flex items-center gap-1 min-w-0', seta, nomeEl, pode ? h('span','text-[0.62rem] text-dim shrink-0 ml-0.5',`${subs.length}`) : null), e.v, S.receita, { dim:e.v===0, title:dica }));
-    const grupo = h('div',`shrink-0 rounded-xl px-1.5 py-1 transition-colors duration-300 ring-1 ring-inset ${abre?'bg-fg/[0.06] ring-line':'ring-transparent'}`, cab, subsWrap);
+    const grupo = h('div',`shrink-0 rounded-xl px-1.5 py-0.5 transition-colors duration-300 ring-1 ring-inset ${abre?'bg-fg/[0.06] ring-line':'ring-transparent'}`, cab, subsWrap);
     if(pode){
       const alternar = () => {
         const abrir = !expandidas.has(nome);
@@ -1153,11 +1179,11 @@ function viewPainel(){
   const modos = [['cat','Categorias'],['top','Maiores']]; if(DV) modos.push(['real','Real']);
   const modo = h('div','ctl',{role:'radiogroup','aria-label':'Mostrar'}, modos.map(([k,l])=>
     h('button','esc !h-6 !px-2 !text-[0.7rem]',{type:'button',role:'radio','aria-checked':String(painelModo===k),onclick:()=>{ if(painelModo!==k){ painelModo = k; render(); } }}, l)));
-  dir.append(card('flex-1 max-lg:min-h-[16rem]',
-    h('div','flex items-center justify-between gap-2 mb-2 shrink-0', h('span','text-[0.95rem] font-semibold', painelModo==='top'?'Maiores gastos':painelModo==='real'?'Planejado × real':'Por categoria'), modo),
-    lista));
+  const mkCat = cls => card(cls,
+    h('div','flex items-center justify-between gap-2 mb-1.5 shrink-0 flex-wrap', h('span','text-[0.9rem] font-semibold', painelModo==='top'?'Maiores gastos':painelModo==='real'?'Planejado × real':'Por categoria'), modo),
+    lista);
 
-  /* ── Linha 3 · Parcelas que terminam | Pagamentos do mês ── */
+  /* ── Parcelas que terminam (compacto: uma linha de texto por parcelamento) ── */
   const futuroMes = month > nowMonth();
   /* pagas = parcelas anteriores ao mês + a do mês, se marcada como paga; faltam = o que ainda resta pagar (inclui a do mês quando em aberto), então pagas + faltam = total */
   const infoParc = (d, sp) => {
@@ -1168,41 +1194,23 @@ function viewPainel(){
     return { n, k, pagas, falta, saldo };
   };
   const parc = S.rows.filter(x=>x.v!==0 && x.d.tipo==='Parcelada').map(x=>({ ...x, sp:despSpan(x.d) })).filter(x=>x.sp && x.sp.e!=null).sort((a,b)=>a.sp.e-b.sp.e);
-  esq.append(card('lg:col-span-4',
+  const mkParc = cls => card(cls,
     titulo('Parcelas que terminam', parc.length ? h('span','num text-[0.7rem] text-dim font-medium','a pagar ',h('span','pv',brl(sum(parc,x=>infoParc(x.d,x.sp).saldo)))) : null),
     parc.length
-      ? h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-2.5 fade-b', parc.map(({d,v,sp})=>{
+      ? rolagem(parc.map(({d,v,sp})=>{
           const { n, k, pagas, falta, saldo } = infoParc(d, sp);
-          return h('div','shrink-0',
+          return h('div','shrink-0',{title:`${d.descricao||'Parcela'}: libera ${brl(v)}/mês ao terminar em ${fmtMesCurto(sp.e)}`},
             h('div','flex items-baseline justify-between gap-2',
               h('span','text-[0.78rem] font-medium truncate',d.descricao||'(parcela)'),
-              h('span','num text-[0.72rem] text-mut whitespace-nowrap',n?`${k}/${n}`:'')),
-            h('div','mt-1 flex items-center gap-2', parcPills(k,n)),
-            h('div','mt-0.5 text-[0.7rem] text-mut',
-              n ? `${pagas} ${futuroMes?'pagas até lá':(pagas===1?'paga':'pagas')} · ` : '',
-              `${falta===1?'falta':'faltam'} ${falta} · a pagar `, h('span','num',h('span','pv',brl(saldo)))),
-            h('div','text-[0.66rem] text-dim',`termina em ${fmtMesCurto(sp.e)} · libera `, h('span','num',h('span','pv',brl(v))), '/mês'));
+              h('span','num text-[0.7rem] text-mut whitespace-nowrap',n?`${k}/${n}`:'')),
+            h('div','mt-0.5 flex items-center gap-2', parcPills(k,n,true)),
+            h('div','mt-0.5 text-[0.68rem] text-mut truncate',
+              n ? `${pagas} ${futuroMes?'até lá':(pagas===1?'paga':'pagas')} · ` : '',
+              `${falta===1?'falta':'faltam'} ${falta} · `, h('span','num',h('span','pv',brl(saldo))), ` · até ${fmtMesCurto(sp.e)}`));
         }))
-      : h('div','flex-1 grid place-items-center text-sm text-dim text-center','Nenhum parcelamento ativo neste mês.')));
-  /* ── Linha 3 · Compras planejadas ── */
-  const cps = comprasPlanejadas();
-  const val = v => h('span','num text-fg font-medium', h('span','pv', brl(v)));
-  esq.append(card('lg:col-span-4',
-    titulo('Compras planejadas', linkBtn('Compras', ()=>irPara('compras'))),
-    cps.length
-      ? h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-2.5 fade-b', cps.map(x=>{
-          const c = x.c, n = compraN(c);
-          return h('div','shrink-0',{title:c.item||'Compra'},
-            h('div','flex items-start justify-between gap-2',
-              h('span','text-[0.8rem] font-medium leading-tight min-w-0 truncate',c.item||'Compra'),
-              h('span',`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[0.64rem] font-semibold whitespace-nowrap shrink-0 ${x.ok?'chip-green':'chip-orange'}`, ic(x.ok?'circle-check':'triangle-alert','w-3 h-3'), x.ok?'cabe':'não cabe')),
-            h('div','mt-0.5 text-[0.68rem] text-dim', `${c.prioridade||'Média'} · ${fmtMesCurto(x.mes)} · `, h('span','num',h('span','pv',brl(compraPorMes(c)))), n>1?`/mês × ${n}`:' à vista'),
-            h('div','text-[0.7rem] text-mut leading-snug', x.ok
-              ? ['sobram ', val(x.sobra), ' no mês']
-              : ['faltam ', val(-x.sobra), x.viavel!=null ? ` · cabe em ${fmtMesCurto(x.viavel)}` : ' · nenhum mês em 12 comporta']));
-        }))
-      : h('div','flex-1 grid place-items-center text-sm text-dim text-center', 'Sem compras planejadas.')));
-  /* ── Linha 3 · Pagamentos do mês (abas Já pago / A pagar) ── */
+      : vazio('Nenhum parcelamento ativo neste mês.'));
+
+  /* ── Pagamentos do mês (abas Já pago / A pagar) ── */
   const pg = resumoPagamentos(S);
   const hoje = new Date(), dHoje = hoje.getDate(), mHoje = nowMonth();
   const itensMes = S.rows.filter(x=>x.v>0).map(x=>({ id:x.d.id, nome:x.d.descricao||'(despesa)', v:x.v, dia:x.d.dia?Math.round(num(x.d.dia)):null, parc:parcelaLabel(x.d,month) }));
@@ -1221,7 +1229,7 @@ function viewPainel(){
       h('div','min-w-0 flex-1', h('div','truncate text-[0.78rem] text-fg/90',{title:i.nome},i.nome), h('div',`text-[0.66rem] truncate ${atras?'text-coral':'text-dim'}`,sub)),
       h('span','num text-[0.78rem] font-medium shrink-0', h('span','pv',brl(i.v))));
   };
-  dir.prepend(card('flex-1 max-lg:min-h-[16rem]',
+  const mkPag = cls => card(cls,
     titulo('Pagamentos do mês', pg.n ? h('span','num text-[0.7rem] text-dim font-medium',`${pg.nPagas} de ${pg.n}`) : null),
     pg.n ? [
       h('div','shrink-0 mb-1.5',
@@ -1231,9 +1239,16 @@ function viewPainel(){
         h('div','track mt-1',{role:'img','aria-label':`${Math.round(pg.pct*100)}% do comprometido já pago`}, h('div','fill',{style:`width:${Math.round(pg.pct*100)}%;background:linear-gradient(90deg, rgb(var(--mint) / .7), rgb(var(--cyan)))`}))),
       h('div','shrink-0 mb-2', abasPg),
       listaPg.length
-        ? h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-2 fade-b', listaPg.map(i=>linhaPg(i, abaPg==='pago')))
-        : h('div','flex-1 grid place-items-center text-sm text-dim text-center px-2', abaPg==='pago' ? 'Nada marcado como pago neste mês ainda. Use o círculo na aba "A pagar".' : 'Tudo pago neste mês.')
-    ] : h('div','flex-1 grid place-items-center text-sm text-dim text-center','Sem contas neste mês.')));
+        ? rolagem(listaPg.map(i=>linhaPg(i, abaPg==='pago')))
+        : vazio(abaPg==='pago' ? 'Nada marcado como pago neste mês ainda. Use o círculo na aba "A pagar".' : 'Tudo pago neste mês.')
+    ] : vazio('Sem contas neste mês.'));
+
+  /* ── montagem: faixa baixa (Saldo + 6 meses) e três colunas altas: Pagamentos | Por categoria | [Onde gastei · Parcelas].
+     Compras planejadas moraram aqui; agora ficam na aba Compras (painel próprio). ── */
+  const root = h('div','grid grid-cols-1 lg:grid-cols-12 gap-4 fit-painel-b fade-in [&>*]:min-w-0');
+  const col3 = h('div','lg:col-span-4 flex flex-col gap-4 min-h-0 [&>*]:min-w-0');
+  col3.append(mkGastei('flex-[1.25_1_0%]'), mkParc('flex-[1_1_0%]'));
+  root.append(mkSaldo('lg:col-span-5'), mkSeis('lg:col-span-7'), mkPag('lg:col-span-4'), mkCat('lg:col-span-4'), col3);
   return root;
 }
 
@@ -2322,7 +2337,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-05 c · Painel sem Insights, aba Gastos (onde mais gasto + texto de PDF), reserva acumulada, pagamentos do mês';
+const APP_VERSAO = '2026-12-05 d · Painel em 3 colunas altas (Pagamentos, Por categoria, Onde gastei + Parcelas), Compras planejadas na aba Compras';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
@@ -2377,7 +2392,9 @@ SPEC.compras = {
 };
 function viewCompras(){
   const resumo = h('section','glass rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-x divide-hair overflow-hidden');
+  const planejadas = h('div');
   const desenha = ()=>{
+    planejadas.replaceChildren(painelComprasPlanejadas());
     const pend = state.compras.filter(c=>c.status!=='Comprado');
     const por = p => sum(pend.filter(c=>c.prioridade===p), c=>num(c.valor));
     const S = summary(month), imp = sum(pend, c=>compraImpacto(c, month));
@@ -2389,7 +2406,7 @@ function viewCompras(){
     icons();
   };
   comprasResumoFn = desenha; desenha();
-  return h('div','space-y-4 fade-in', resumo, viewTable('compras'));
+  return h('div','space-y-4 fade-in', resumo, planejadas, viewTable('compras'));
 }
 
 /* ═════════════ RESERVA DE EMERGÊNCIA (valor digitado por você) ═════════════ */
