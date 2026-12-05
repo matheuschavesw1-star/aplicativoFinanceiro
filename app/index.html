@@ -1008,17 +1008,16 @@ function viewComecar(){
 function mesApertado(esc){
   return Array.from({length:12},(_,i)=>summary(month+1+i, esc)).filter(x=>x.receita>0 && x.p!=null).sort((a,b)=>b.p-a.p)[0] || null;
 }
-/* primeira compra planejada que pede atenção; se não cabe no mês escolhido, procura o primeiro mês (até 12 à frente) em que cabe */
-function compraDaFaixa(){
+/* compras ainda não feitas, em ordem de mês e prioridade; para cada uma: cabe? e, se não cabe, o primeiro mês (até 12 à frente) em que passa a caber */
+function comprasPlanejadas(){
   const pend = state.compras.filter(c=>c.status!=='Comprado' && num(c.valor)>0 && mi(c.mes)!=null)
     .sort((a,b)=>mi(a.mes)-mi(b.mes) || (PRIO[a.prioridade]??1)-(PRIO[b.prioridade]??1));
-  if(!pend.length) return null;
-  const itens = pend.map(c=>({ c, r:compraCabe(c) }));
-  const x = itens.find(i=>i.r && !i.r.ok) || itens[0];
-  const c = x.c, s0 = mi(c.mes), v = compraPorMes(c), n = Math.min(compraN(c), 36);
-  let viavel = null;
-  if(x.r && !x.r.ok) for(let s=s0+1; s<=s0+12 && viavel==null; s++){ let ok = true; for(let k=s; k<s+n; k++){ if(summary(k).saldo - v < 0){ ok = false; break; } } if(ok) viavel = s; }
-  return { c, mes:s0, sobra:x.r.sobra, ok:x.r.ok, viavel, total:pend.length };
+  return pend.map(c=>{
+    const r = compraCabe(c) || { sobra:0, ok:true }, s0 = mi(c.mes), v = compraPorMes(c), n = Math.min(compraN(c), 36);
+    let viavel = null;
+    if(!r.ok) for(let s=s0+1; s<=s0+12 && viavel==null; s++){ let ok = true; for(let k=s; k<s+n; k++){ if(summary(k).saldo - v < 0){ ok = false; break; } } if(ok) viavel = s; }
+    return { c, mes:s0, sobra:r.sobra, ok:r.ok, viavel };
+  });
 }
 /* gasto real do extrato × planejado, por categoria (só categorias com gasto no extrato do mês) */
 function desviosReais(m, S){
@@ -1150,35 +1149,44 @@ function viewPainel(){
     h('div','flex items-center justify-between gap-2 mb-2 shrink-0', h('span','text-[0.95rem] font-semibold', painelModo==='top'?'Maiores gastos':painelModo==='real'?'Planejado × real':'Por categoria'), modo),
     lista));
 
-  /* ── Linha 3 · Parcelas que terminam | Compra planejada ── */
+  /* ── Linha 3 · Parcelas que terminam | Compras planejadas ── */
   const parc = S.rows.filter(x=>x.v!==0 && x.d.tipo==='Parcelada').map(x=>({ ...x, sp:despSpan(x.d) })).filter(x=>x.sp && x.sp.e!=null).sort((a,b)=>a.sp.e-b.sp.e);
+  const futuroMes = month > nowMonth();
   root.append(card('lg:col-span-5',
-    titulo('Parcelas que terminam', parc.length ? h('span','num text-[0.7rem] text-dim font-medium',`${brl(sum(parc,x=>x.v))}/mês hoje`) : null),
+    titulo('Parcelas que terminam', parc.length ? h('span','num text-[0.7rem] text-dim font-medium',h('span','pv',`${brl(sum(parc,x=>x.v))}/mês`),' · saldo ',h('span','pv',brl(S.futuro))) : null),
     parc.length
-      ? h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-2 fade-b', parc.map(({d,v,sp})=>{
-          const n = d.parcelas||0, k = n ? Math.min(n, month-sp.s+1) : 0;
+      ? h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-2.5 fade-b', parc.map(({d,v,sp})=>{
+          const n = d.parcelas||0, k = n ? Math.max(1, Math.min(n, month-sp.s+1)) : 0;
+          const pagas = n ? Math.max(0, Math.min(n, (k-1) + (!futuroMes && ehPago(d.id,month) ? 1 : 0))) : 0;
+          const rest = mesesRestantes(d,month);
           return h('div','shrink-0',
             h('div','flex items-baseline justify-between gap-2',
               h('span','text-[0.78rem] font-medium truncate',d.descricao||'(parcela)'),
               h('span','num text-[0.72rem] text-mut whitespace-nowrap',n?`${k}/${n}`:'')),
             h('div','mt-1 flex items-center gap-2', parcPills(k,n)),
-            h('div','mt-0.5 text-[0.68rem] text-dim',`termina em ${fmtMesCurto(sp.e)} · libera `, h('span','num text-mut',h('span','pv',brl(v))), '/mês'));
+            h('div','mt-0.5 text-[0.7rem] text-mut',
+              n ? `${pagas} ${futuroMes?'pagas até lá':(pagas===1?'paga':'pagas')} · ` : '',
+              `restam ${rest ?? '–'} · saldo `, h('span','num',h('span','pv',brl(saldoFuturo(d,month))))),
+            h('div','text-[0.66rem] text-dim',`termina em ${fmtMesCurto(sp.e)} · libera `, h('span','num',h('span','pv',brl(v))), '/mês'));
         }))
       : h('div','flex-1 grid place-items-center text-sm text-dim text-center','Nenhum parcelamento ativo neste mês.')));
-  const cp = compraDaFaixa();
+  const cps = comprasPlanejadas();
   const val = v => h('span','num text-fg font-medium', h('span','pv', brl(v)));
   root.append(card('lg:col-span-3',
-    titulo('Compra planejada', linkBtn('Compras', ()=>irPara('compras'))),
-    cp ? [
-      h('div','text-[1.05rem] font-semibold leading-tight truncate',{title:cp.c.item||'Compra'}, cp.c.item||'Compra'),
-      h('div','mt-1.5', h('span',`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.7rem] font-semibold ${cp.ok?'chip-green':'chip-orange'}`, ic(cp.ok?'circle-check':'triangle-alert','w-3.5 h-3.5'), cp.ok?`cabe em ${fmtMesCurto(cp.mes)}`:`não cabe em ${fmtMesCurto(cp.mes)}`)),
-      h('div','mt-2 text-[0.76rem] text-mut leading-snug', cp.ok
-        ? ['Depois dela, sobram ', val(cp.sobra), ' no mês.']
-        : ['Faltam ', val(-cp.sobra), cp.viavel!=null ? ` no mês; passa a caber em ${fmtMesCurto(cp.viavel)}.` : '; nenhum dos próximos 12 meses comporta.']),
-      cp.total>1 ? h('div','mt-auto pt-2 text-[0.7rem] text-dim', `+ ${cp.total-1} outra${cp.total-1===1?'':'s'} planejada${cp.total-1===1?'':'s'}`) : null
-    ] : [
-      h('div','flex-1 grid place-items-center text-sm text-dim text-center', 'Sem compras planejadas.')
-    ]));
+    titulo('Compras planejadas', linkBtn('Compras', ()=>irPara('compras'))),
+    cps.length
+      ? h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-2.5 fade-b', cps.map(x=>{
+          const c = x.c, n = compraN(c);
+          return h('div','shrink-0',{title:c.item||'Compra'},
+            h('div','flex items-start justify-between gap-2',
+              h('span','text-[0.8rem] font-medium leading-tight min-w-0 truncate',c.item||'Compra'),
+              h('span',`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[0.64rem] font-semibold whitespace-nowrap shrink-0 ${x.ok?'chip-green':'chip-orange'}`, ic(x.ok?'circle-check':'triangle-alert','w-3 h-3'), x.ok?'cabe':'não cabe')),
+            h('div','mt-0.5 text-[0.68rem] text-dim', `${c.prioridade||'Média'} · ${fmtMesCurto(x.mes)} · `, h('span','num',h('span','pv',brl(compraPorMes(c)))), n>1?`/mês × ${n}`:' à vista'),
+            h('div','text-[0.7rem] text-mut leading-snug', x.ok
+              ? ['sobram ', val(x.sobra), ' no mês']
+              : ['faltam ', val(-x.sobra), x.viavel!=null ? ` · cabe em ${fmtMesCurto(x.viavel)}` : ' · nenhum mês em 12 comporta']));
+        }))
+      : h('div','flex-1 grid place-items-center text-sm text-dim text-center', 'Sem compras planejadas.')));
   return root;
 }
 
