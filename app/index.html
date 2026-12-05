@@ -1601,7 +1601,7 @@ function viewReceitas(){
   });
   const cabLista = h('div',`grid ${colsGrid} items-center gap-3 px-4 py-2 border-b border-hair shrink-0`,
     ['Lançamento','Status','Data','Valor','Imposto',''].map((t,i)=>h('div',`eyebrow ${i>=2&&i<=4?'text-right':''} ${i===1?'text-center':''}`,t)));
-  const lista = h('section','glass rounded-2xl flex flex-col min-h-[9rem] shrink overflow-hidden',
+  const lista = h('section','glass rounded-2xl flex flex-col min-h-[9rem] flex-1 overflow-hidden',
     h('div','flex items-center justify-between gap-3 px-4 pt-4 pb-3 shrink-0',
       h('div','flex items-center gap-2 text-[0.8125rem] font-semibold text-mut', ic('list','w-4 h-4 text-dim'), 'Lançamentos de receita', h('span','num text-xs text-dim font-normal',`${state.receitas.length}`)),
       h('button','btn btn-primary !h-8 !text-[0.78rem]',{type:'button',onclick:()=>modalReceita(null)}, ic('plus','w-3.5 h-3.5'),'Nova receita')),
@@ -1612,14 +1612,10 @@ function viewReceitas(){
           h('div','',h('div','text-sm font-medium','Nenhuma receita cadastrada'),h('div','text-xs text-dim mt-1','Registre salários, serviços e benefícios para calcular o orçamento.'),
             h('button','btn btn-primary mt-3',{type:'button',onclick:()=>modalReceita(null)}, ic('plus','w-4 h-4'),'Registrar receita'))));
 
-  const acao = h('section','glass rounded-2xl p-3 shrink-0',
-    h('button','btn btn-primary w-full !h-11',{type:'button',onclick:()=>modalReceita(null)}, ic('plus','w-4 h-4'),'Registrar nova receita'),
-    h('p','text-[0.7rem] text-dim text-center mt-2','Painel, projeção e imposto se atualizam sozinhos.'));
-
   /* Previsão de receita: próximos 6 meses */
   const prev6 = Array.from({length:6},(_,i)=>({ m:m+i, v:sum(state.receitas,r=>valorMesRec(r,m+i)), imp:sum(state.receitas,r=>impostoGerado(r,m+i)) }));
   const maxPrev = Math.max(...prev6.map(x=>x.v), 1) * 1.05;
-  const previsao = h('section','glass rounded-2xl p-4 flex flex-col flex-1 min-h-[11rem] overflow-hidden',
+  const previsao = h('section','glass rounded-2xl p-4 flex flex-col shrink-0 h-[12.5rem] overflow-hidden',
     cardTitle('bar-chart-3','Receita prevista · próximos 6 meses', h('span','num text-xs text-dim font-medium', brl(sum(prev6,x=>x.v)))),
     h('div','grid grid-cols-6 gap-3 flex-1 min-h-0', prev6.map((x,i)=>
       h('div','flex flex-col min-h-0 min-w-0 h-full',{title:`${fmtMesLongo(x.m)}: ${brl(x.v)} · imposto gerado ${brl(x.imp)}`},
@@ -1646,7 +1642,7 @@ function viewReceitas(){
 
   return h('div','grid grid-cols-1 lg:grid-cols-[65fr_35fr] gap-4 fit-1row fade-in [&>*]:min-w-0',
     h('div','flex flex-col gap-4 min-h-0', cabKpis, lista, previsao),
-    h('div','flex flex-col gap-4 min-h-0', taxCard(m), acao, composicao));
+    h('div','flex flex-col gap-4 min-h-0', taxCard(m), composicao));
 }
 
 /* ═════════════ TABELAS EDITÁVEIS ═════════════ */
@@ -1817,10 +1813,10 @@ function viewTable(list){
   const thead = h('thead','',h('tr','text-left border-b border-hair', colsPrinc.map(c=>h('th',`eyebrow font-semibold ${c.type==='pago'?'px-1 text-center':'px-3'}${c.type==='acao'?' !text-transparent':''} py-3 whitespace-nowrap ${c.type==='calc'||c.type==='number'?'text-right':''} ${c.xl?'hidden min-[2000px]:table-cell':''}`,c.label)), L?h('th',''):null, h('th','')));
   const body = state[list].length
     ? h('div','overflow-x-auto scroll-thin', h('table','w-full text-sm',thead,tbody))
-    : h('div','py-14 grid place-items-center text-center px-6', h('div','max-w-sm',
+    : h('div','py-10 grid place-items-center text-center px-6', h('div','max-w-sm',
         h('span','chip chip-gray mx-auto !w-11 !h-11 !rounded-2xl mb-3', ic(spec.icon,'!w-5 !h-5')),
         h('div','font-semibold text-[0.95rem]','Nada cadastrado ainda'),
-        h('p','text-sm text-mut mt-1', ({ despesas:'Lance contas fixas, parceladas ou únicas. O Painel, a projeção e os insights se montam sozinhos.', compras:'Liste o que pretende comprar e veja se cabe na sobra do mês.', ajustes:'Use para mudar o valor de UMA despesa em UM mês (conta de luz variável, aluguel parcial…).' })[list] || ''),
+        h('p','text-sm text-mut mt-1', ({ despesas:'Lance contas fixas, parceladas ou únicas. O Painel, a projeção e os insights se montam sozinhos.', compras:'Liste o que pretende comprar e veja se cabe na sobra do mês.', ajustes:'Quando uma conta mudar de valor só em um mês, registre o ajuste aqui. Nos outros meses continua o valor normal.' })[list] || ''),
         h('button','btn btn-primary mt-4',{type:'button',onclick:()=>{ state[list].push(spec.novo()); save(); render(); }}, ic('plus','w-4 h-4'), spec.add)));
   fillCalc(list, tbody);
   return h('div','space-y-4 fade-in',
@@ -1829,7 +1825,7 @@ function viewTable(list){
         h('div','flex items-center gap-2 text-lg font-semibold tracking-tight', ic(spec.icon,'w-5 h-5 text-mut'), spec.titulo),
         h('p','text-sm text-mut mt-1',spec.ajuda),
         spec.semMes ? null : h('p','text-xs text-dim mt-1.5','Colunas calculadas referem-se a ', h('span','text-mut font-medium',fmtMes(month)),'.')),
-      h('button','btn btn-primary',{type:'button',onclick:()=>{ state[list].push(spec.novo()); save(); render(); }}, ic('plus','w-4 h-4'), spec.add)),
+      state[list].length ? h('button','btn btn-primary',{type:'button',onclick:()=>{ state[list].push(spec.novo()); save(); render(); }}, ic('plus','w-4 h-4'), spec.add) : null),
     h('div','glass rounded-2xl overflow-hidden', body));
 }
 
@@ -2603,41 +2599,55 @@ function viewExtrato(){
   };
   busca.addEventListener('input',()=>{ buscaExtrato = busca.value; desenhaLista(); });
   desenhaLista();
-  const kpis = h('section','glass rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-x divide-hair overflow-hidden',
+  const kpis = h('section','glass rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-x divide-hair overflow-hidden shrink-0',
     kpiCell('arrow-down-left','Entradas', brl(ent), `${ls.filter(l=>l.cat===CAT_ENTRADA).length} lançamento(s)`),
     kpiCell('arrow-up-right','Saídas', brl(sai), 'categorias somadas'),
     kpiCell('scale','Resultado do mês', brl(round2(ent-sai)), 'entradas − saídas'),
     kpiCell('receipt-text','Lançamentos', String(ls.length), `${E.linhas.length} no total`));
-  const comp = h('section','glass rounded-2xl p-4',
+  /* Planejado × real: cada categoria em duas linhas (nome e números; barra fina embaixo), lista com rolagem própria */
+  const colsC = 'grid-cols-[minmax(0,1fr)_5.2rem_5.2rem_5.6rem]';
+  const comp = h('section','glass rounded-2xl p-4 flex flex-col min-h-0 overflow-hidden',
     cardTitle('bar-chart-3','Onde foi o dinheiro · planejado × real', h('span','text-xs text-dim font-medium',fmtMes(month))),
-    cats.length ? h('div','grid gap-1.5', [h('div','grid grid-cols-[minmax(0,1.3fr)_minmax(0,2fr)_6.2rem_6.2rem_6.2rem] gap-3 px-1.5 eyebrow !text-[0.62rem]', h('span','','Categoria'), h('span','',''), h('span','text-right','Planejado'), h('span','text-right','Real'), h('span','text-right','Diferença'))].concat(cats.map(x=>{
-      const dif = round2(x.real - x.plan);
-      return h('div','rowh grid grid-cols-[minmax(0,1.3fr)_minmax(0,2fr)_6.2rem_6.2rem_6.2rem] items-center gap-3 px-1.5',{title:`${x.c}: planejado ${brl(x.plan)} · real ${brl(x.real)}`},
-        h('span','truncate text-[0.8125rem]',x.c),
-        h('div','relative h-3', h('div','absolute inset-y-0 left-0 rounded-full',{style:`width:${x.plan/maxV*100}%;background:rgb(var(--fg) / .12)`}),
-          h('div','absolute left-0 rounded-full',{style:`top:2px;bottom:2px;width:${x.real/maxV*100}%;background:linear-gradient(90deg, rgb(var(--indigo) / .6), rgb(var(--indigo)))`})),
-        h('span','num text-[0.78rem] text-dim text-right',brl(x.plan)), h('span','num text-[0.8125rem] font-medium text-right',brl(x.real)),
-        h('span',`num text-[0.78rem] text-right ${dif>0.005?'text-coral':dif<-0.005?'text-mint':'text-dim'}`, dif>0.005?'+'+brl(dif):brl(dif)));
-    })))
-      : h('p','text-sm text-dim','Importe um extrato para comparar o que foi planejado com o que foi gasto de verdade.'),
-    h('p','text-[0.7rem] text-dim mt-3','"Planejado" vem das Despesas do mês (inclui parcelas e imposto). "Real" soma as saídas do extrato por categoria. Dica: se importar também a fatura do cartão, marque o pagamento da fatura como (ignorar) para não contar duas vezes.'));
-  const cab = h('div','flex flex-wrap items-end justify-between gap-3',
+    cats.length ? [
+      h('div',`grid ${colsC} gap-2 px-1.5 pb-1 eyebrow !text-[0.62rem] shrink-0`, h('span','','Categoria'), h('span','text-right','Planejado'), h('span','text-right','Real'), h('span','text-right','Diferença')),
+      h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-0.5 fade-b', cats.map(x=>{
+        const dif = round2(x.real - x.plan);
+        return h('div','rowh px-1.5 py-1.5 shrink-0',{title:`${x.c}: planejado ${brl(x.plan)} · real ${brl(x.real)}`},
+          h('div',`grid ${colsC} items-center gap-2`,
+            h('span','truncate text-[0.8125rem]',x.c),
+            h('span','num text-[0.78rem] text-dim text-right',brl(x.plan)), h('span','num text-[0.8125rem] font-medium text-right',brl(x.real)),
+            h('span',`num text-[0.78rem] text-right ${dif>0.005?'text-coral':dif<-0.005?'text-mint':'text-dim'}`, dif>0.005?'+'+brl(dif):brl(dif))),
+          h('div','relative h-1.5 mt-1', h('div','absolute inset-y-0 left-0 rounded-full',{style:`width:${x.plan/maxV*100}%;background:rgb(var(--fg) / .12)`}),
+            h('div','absolute inset-y-0 left-0 rounded-full',{style:`width:${x.real/maxV*100}%;background:linear-gradient(90deg, rgb(var(--indigo) / .6), rgb(var(--indigo)))`})));
+      }))
+    ] : h('p','text-sm text-dim','Importe um extrato para comparar o que foi planejado com o que foi gasto de verdade.'),
+    h('p','text-[0.68rem] text-dim mt-2 shrink-0 leading-snug','"Planejado" vem das Despesas do mês (com parcelas e imposto); "Real" soma as saídas do extrato. Se importar também a fatura do cartão, marque o pagamento da fatura como (ignorar) para não contar duas vezes.'));
+  const vazio = !E.linhas.length;
+  const cab = h('div','flex flex-wrap items-end justify-between gap-3 shrink-0',
     h('div','max-w-[70ch]',
       h('div','flex items-center gap-2 text-lg font-semibold tracking-tight', ic('receipt-text','w-5 h-5 text-mut'),'Extrato bancário'),
       h('p','text-sm text-mut mt-1','Baixe o extrato (CSV ou OFX) no internet banking e importe aqui. O arquivo é lido neste computador e fica criptografado junto com seus dados.')),
-    h('div','flex flex-wrap gap-2',
-      h('button','btn btn-primary',{type:'button',onclick:()=>fileIn.click()}, ic('upload','w-4 h-4'),'Importar extrato'), fileIn,
-      E.linhas.length ? h('button','btn btn-danger',{type:'button',onclick:()=>{
+    h('div','flex flex-wrap gap-2', fileIn,
+      vazio ? null : h('button','btn btn-primary',{type:'button',onclick:()=>fileIn.click()}, ic('upload','w-4 h-4'),'Importar extrato'),
+      vazio ? null : h('button','btn btn-danger',{type:'button',onclick:()=>{
         if(!confirm(`Apagar TODOS os ${E.linhas.length} lançamentos importados? Não afeta suas despesas e receitas.`)) return;
         const bk = JSON.stringify(E); E.linhas = []; E.arquivos = []; E.regras = {}; save(); render();
         toast('Extrato apagado.','Desfazer',()=>{ Object.assign(state.extrato, JSON.parse(bk)); save(); render(); });
-      }}, ic('trash-2','w-4 h-4'),'Apagar extrato') : null));
-  const aviso = !ls.length && mesesComDados.length ? h('div','glass rounded-2xl p-4 flex flex-wrap items-center gap-2 text-sm text-mut','Sem lançamentos em '+fmtMes(month)+'. Meses com extrato:',
+      }}, ic('trash-2','w-4 h-4'),'Apagar extrato')));
+  const aviso = !ls.length && mesesComDados.length ? h('div','glass rounded-2xl p-4 flex flex-wrap items-center gap-2 text-sm text-mut shrink-0','Sem lançamentos em '+fmtMes(month)+'. Meses com extrato:',
     ...mesesComDados.slice(0,8).map(m=>h('button','btn !h-7 !px-2.5 !text-[0.78rem]',{type:'button',onclick:()=>setMonth(m)},fmtMesCurto(m)))) : null;
-  return h('div','space-y-4 fade-in', cab, aviso, E.linhas.length ? kpis : null, E.linhas.length ? comp : null,
-    h('section','glass rounded-2xl overflow-hidden',
-      h('div','flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-hair', h('div','text-[0.8125rem] font-semibold text-mut flex items-center gap-2', ic('list','w-4 h-4 text-dim'),'Lançamentos de '+fmtMes(month)), busca),
-      E.linhas.length ? h('div','overflow-x-auto scroll-thin', h('div','min-w-[40rem]', lista)) : h('div','py-14 text-center text-sm text-dim','Nenhum extrato importado ainda. Use "Importar extrato".')));
+  /* estado vazio no mesmo padrão das outras telas: ícone, frase curta e um único botão */
+  const estadoVazio = h('section','glass rounded-2xl flex-1 min-h-[14rem] grid place-items-center p-8 text-center',
+    h('div','max-w-sm',
+      h('span','chip chip-gray mx-auto !w-11 !h-11 !rounded-2xl mb-3', ic('receipt-text','!w-5 !h-5')),
+      h('div','font-semibold text-[0.95rem]','Nenhum extrato importado ainda'),
+      h('p','text-sm text-mut mt-1','Exporte o extrato do seu banco em CSV ou OFX e importe aqui para comparar o que foi planejado com o que foi gasto.'),
+      h('button','btn btn-primary mt-4',{type:'button',onclick:()=>fileIn.click()}, ic('upload','w-4 h-4'),'Importar extrato')));
+  const listaCard = h('section','glass rounded-2xl overflow-hidden flex flex-col min-h-0 max-h-[32rem] xl:max-h-none',
+    h('div','flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-hair shrink-0', h('div','text-[0.8125rem] font-semibold text-mut flex items-center gap-2', ic('list','w-4 h-4 text-dim'),'Lançamentos de '+fmtMes(month)), busca),
+    h('div','flex-1 min-h-0 overflow-auto scroll-thin', h('div','min-w-[36rem]', lista)));
+  return h('div','flex flex-col gap-4 xl:h-full min-h-0 fade-in', cab, aviso, vazio ? null : kpis,
+    vazio ? estadoVazio : h('div','grid grid-cols-1 xl:grid-cols-[5fr_7fr] gap-4 xl:flex-1 min-h-0 [&>*]:min-w-0', comp, listaCard));
 }
 let buscaExtrato = '';
 
