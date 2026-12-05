@@ -175,7 +175,9 @@ details[open] .chev{transform:rotate(180deg)}
 /* ═════════════ VIDRO · interface nova ═════════════ */
 body{ font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
   letter-spacing:-.011em; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
-  background:var(--wall); background-attachment:fixed; background-color:rgb(var(--bg-app)); }
+  background:rgb(var(--bg-app)); }
+/* papel de parede numa camada fixa própria (em vez de background-attachment:fixed no body): evita faixas/emendas verticais do desfoque do vidro em placas de vídeo (GPU) */
+body::before{ content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; background:var(--wall); }
 .num{ font-family:inherit; font-variant-numeric:tabular-nums; letter-spacing:-.02em; }
 /* material de vidro */
 .glass{
@@ -2338,7 +2340,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-05 f · Painel em 3 colunas altas, Próximos 6 meses em barras, Pagamentos do mês em lista única (a pagar primeiro)';
+const APP_VERSAO = '2026-12-05 g · Painel em 3 colunas altas, Próximos 6 meses em barras, Pagamentos em lista única, papel de parede em camada própria';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
