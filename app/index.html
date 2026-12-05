@@ -2340,7 +2340,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-05 g · Painel em 3 colunas altas, Próximos 6 meses em barras, Pagamentos em lista única, papel de parede em camada própria';
+const APP_VERSAO = '2026-12-05 h · Gastos: aba Pix (para quem e quando), NuPay/iFood/99 identificados, descrições limpas';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
@@ -2499,7 +2499,67 @@ function viewReserva(){
 /* ═════════════ EXTRATO BANCÁRIO ═════════════
    Importa CSV ou OFX baixado do internet banking, categoriza por palavras-chave (você corrige e o app aprende a regra) e compara
    o gasto real de cada categoria com o que está planejado nas Despesas. Os arquivos são lidos aqui mesmo; nada é enviado a lugar nenhum. */
-const chaveDesc = d => normTxt(d).replace(/[0-9]+/g,' ').replace(/\b(compra|pagamento|pagto|pgto|pix|ted|doc|transferencia|transf|debito|credito|em|no|na|de|do|da|dos|das|enviada|recebida|enviado|recebido|cartao|elo|visa|master|mastercard|via|ref|para|a|e)\b/g,' ').split(/[^a-z]+/).filter(w=>w.length>2).slice(0,2).join(' ');
+const chaveBase = d => normTxt(d).replace(/[0-9]+/g,' ').replace(/\b(compra|pagamento|pagto|pgto|pix|ted|doc|transferencia|transf|debito|credito|em|no|na|de|do|da|dos|das|enviada|recebida|enviado|recebido|cartao|elo|visa|master|mastercard|via|ref|para|a|e)\b/g,' ').split(/[^a-z]+/).filter(w=>w.length>2).slice(0,2).join(' ');
+
+/* ═════════════ Quem é quem no extrato: Pix/transferências, NuPay e marcas ═════════════
+   O banco despeja muita coisa na descrição (CPF mascarado, agência, conta, IDs). Aqui o app separa o que importa:
+   · Pix/transferência → a pessoa ou empresa (contraparte) e se foi enviado ou recebido;
+   · NuPay (e "PAG*", "MP*"…) → o estabelecimento de verdade (iFood, 99, Uber…); se o extrato não diz, fica "loja não identificada" e você identifica;
+   · marcas conhecidas ganham nome e categoria certos. Nada disso sai do computador. */
+const BRANDS_ESTRITO = [   // procurados na descrição inteira
+  [/99\s?food|99\s?entregas?/, '99Food', 'Alimentação'], [/uber\s?\*?\s?eats?|ubereats/, 'Uber Eats', 'Alimentação'], [/\bifood\b|\bifd\b/, 'iFood', 'Alimentação'],
+  [/\brappi\b/, 'Rappi', 'Alimentação'], [/\buber\b/, 'Uber', 'Transporte'], [/\b99\s?(pop|taxi|tecnologia|corridas?|app)\b|\b99\s?pay\b/, '99', 'Transporte'],
+  [/mercado\s?livre|mercadolivre/, 'Mercado Livre', null], [/amazon|amzn/, 'Amazon', null], [/netflix/, 'Netflix', null], [/spotify/, 'Spotify', null],
+  [/shopee/, 'Shopee', null], [/magalu|magazine luiza/, 'Magalu', null], [/aliexpress/, 'AliExpress', null], [/\bgoogle\b/, 'Google', null], [/apple\.com|\bapple\b/, 'Apple', null]
+];
+const BRANDS_NUPAY = [[/^99(\s|$)/, '99', 'Transporte'], ...BRANDS_ESTRITO];   // dentro do NuPay, um "99" sozinho é o 99
+const marcaDe = (t, lista) => { for(const [re,nome,cat] of lista) if(re.test(t)) return { nome, cat }; return null; };
+const tituloNome = s => { s = String(s||'').trim(); return (s===s.toUpperCase() && /[A-ZÀ-Ý]/.test(s)) ? s.toLowerCase().replace(/(^|[\s.'-])(\p{L})/gu,(m,a,b)=>a+b.toUpperCase()).replace(/\s(Da|De|Do|Das|Dos|E)\s/g,x=>x.toLowerCase()) : s; };
+const limpaIds = s => String(s).replace(/[•*]{2,}[\d.\-•*]*/g,' ').replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g,' ').replace(/\s+/g,' ').trim();
+const LEAD_RE = /^(transfer[êe]ncia|transf\.?|pix|ted|doc|enviad[ao]s?|recebid[ao]s?|pelo|pela|via|para|de|qrs?|qr\s?code|c[óo]pia e cola|chave|pagamento|pagto|pgto|compra|no|na|em|d[ée]bito|cr[ée]dito|cart[ãa]o|nubank|nu pagamentos|loja|[-–:·|])\s*/i;
+const semLead = s => { let p; do { p = s; s = s.replace(LEAD_RE,''); } while(s!==p && s); return s.trim(); };
+const _lojaMemo = new Map();
+function lojaInfo(desc){
+  const k = String(desc||''); let r = _lojaMemo.get(k);
+  if(!r){ r = _lojaCalc(k); if(_lojaMemo.size>6000) _lojaMemo.clear(); _lojaMemo.set(k, r); }
+  return r;
+}
+function _lojaCalc(d0){
+  const d = d0.replace(/\s+/g,' ').trim(), t = normTxt(d);
+  /* Pix e transferências */
+  if(/\bpix\b|^transferencia (enviada|recebida)|\bted (enviad|receb)|\bdoc (enviad|receb)/.test(t)){
+    const segs = d.split(/\s+[-–·|]\s+|:\s+/).map(s=>s.trim()).filter(Boolean);
+    const ruido = s => { const n = normTxt(s); return !semLead(s) || /^[\d•*.\-\/xX\s]{6,}$/.test(s) || /agencia|conta\s*:|^\(?\d{3,4}\)?$/.test(n) || /^\d{1,2}\/\d{1,2}(\/\d{2,4})?$/.test(s)
+      || /^(nu pagamentos|nubank|itau|bradesco|santander|banco do brasil|caixa|inter|c6 bank|mercado pago|picpay|pagseguro|sicredi|sicoob|btg|neon|original|will bank|next)( - ip| s\.?a\.?)?\b/.test(n); };
+    let contra = segs.find(s=>!ruido(s) && /\p{L}{2}/u.test(s)) || '';
+    contra = limpaIds(semLead(contra)).replace(/\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?$/,'').trim();
+    if(!/\p{L}{2}/u.test(contra)) contra = '';
+    const nome = contra ? tituloNome(contra) : '(destinatário não informado)', mk = contra ? marcaDe(normTxt(contra), BRANDS_ESTRITO) : null;
+    return { tipo:'pix', nome, chave:'pix:'+(normTxt(contra).slice(0,40) || 'sem nome'), cat: mk ? mk.cat : null };
+  }
+  /* NuPay: o estabelecimento vem depois da palavra NuPay (quando o banco informa) */
+  if(/\bnu\s?pay\b|\bnupay\b/.test(t)){
+    const resto = limpaIds(semLead(d.replace(/nu\s?pay/ig,' ').replace(/\s+/g,' '))).replace(/\b\d{6,}\b/g,' ').replace(/\s+/g,' ').trim();
+    const nt = normTxt(resto), mk = nt ? marcaDe(nt, BRANDS_NUPAY) : null;
+    if(mk) return { tipo:'nupay', nome:mk.nome, via:'NuPay', chave:'nupay:'+normTxt(mk.nome), cat:mk.cat };
+    if(/\p{L}{2}/u.test(resto)) return { tipo:'nupay', nome:tituloNome(resto), via:'NuPay', chave:'nupay:'+nt.slice(0,30), cat:null };
+    return { tipo:'nupay', nome:'NuPay (loja não identificada)', via:'NuPay', semLoja:true, chave:'nupay', cat:null };
+  }
+  /* "PAG*Loja", "MP*Loja" … (intermediários de pagamento): vale o nome depois do asterisco */
+  const ag = d.match(/^(pag|pagseguro|mp|mercpago|mercadopago|picpay|ifd|ec|sumup|iz|zp|stone|cielo)\s*\*\s*(.+)$/i);
+  const alvo = ag ? ag[2] : d, mk = marcaDe(normTxt(alvo), BRANDS_ESTRITO);
+  if(mk) return { tipo:'loja', nome:mk.nome, chave:'marca:'+normTxt(mk.nome), cat:mk.cat };
+  if(ag) return { tipo:'loja', nome:tituloNome(limpaIds(ag[2]).replace(/[\s*#-]*\d[\d\s\/.*#-]*$/,'').trim() || ag[2]), chave:'loja:'+chaveBase(ag[2]), cat:null };
+  return { tipo:'loja', nome:null, chave:chaveBase(d0), cat:null };
+}
+const chaveDesc = d => lojaInfo(d).chave;
+/* informação de uma linha do extrato: respeita o estabelecimento que você mesmo identificou */
+const infoL = l => l.loja ? { tipo:'manual', nome:l.loja, via:lojaInfo(l.desc).via||'', chave:'man:'+normTxt(l.loja), cat:null } : lojaInfo(l.desc);
+const rotuloLanc = l => { const i = infoL(l);
+  return i.tipo==='pix' ? (l.valor<0?'Pix enviado · ':'Pix recebido · ')+i.nome
+    : i.tipo==='nupay' ? (i.semLoja ? 'NuPay · loja não identificada' : i.nome+' · via NuPay')
+    : i.tipo==='manual' ? i.nome+(i.via?' · via '+i.via:'')
+    : l.desc; };
 const REGRAS_CAT = [
   [/mercado(?! ?(livre|pago))|supermerc|atacad|assai|carrefour|padaria|acougue|hortifruti|ifood|restaurante|lanchonete|pizzaria|burger|cafeteria|sorvet|churrasc|rappi/, 'Alimentação'],
   [/uber|\b99\b|taxi|combust|posto |shell|ipiranga|estaciona|pedagio|sem parar|conectcar|bilhete|metro|cptm|onibus/, 'Transporte'],
@@ -2515,6 +2575,8 @@ function categoriaAuto(desc, valor){
   const reg = k && E.regras[(ent?'+':'-')+k];
   if(reg) return reg;
   if(ent) return CAT_ENTRADA;
+  const marca = lojaInfo(desc).cat;                       // iFood → Alimentação, 99/Uber → Transporte (inclusive quando vêm via NuPay)
+  if(marca) return catNomes().includes(marca) ? marca : 'Outros';
   const t = normTxt(desc);
   for(const [re,cat] of REGRAS_CAT) if(re.test(t)) return catNomes().includes(cat) ? cat : 'Outros';
   return 'Outros';
@@ -2928,9 +2990,13 @@ $('#lembBtn').addEventListener('click',modalLembretes);
 let gastosModo = 'analise', gastosAba = 'cat', gastosPer = 'mes';
 const GASTOS_PER = [['mes','Mês'],['3m','3 meses'],['tudo','Tudo']];
 const gastosEntre = (a, b) => state.extrato.linhas.filter(l=>{ const x = mi(l.d.slice(0,7)); return x!=null && x>=a && x<=b && gastoDe(l)!==0; });
-const somaPor = (arr, keyFn) => { const mp = new Map(); for(const l of arr){ const k = keyFn(l), e = mp.get(k) || { v:0, n:0, desc:new Map() }; e.v = round2(e.v + gastoDe(l)); e.n++; e.desc.set(l.desc, (e.desc.get(l.desc)||0)+1); mp.set(k, e); } return mp; };
-const chaveLoja = l => chaveDesc(l.desc) || normTxt(l.desc).slice(0,18) || '(sem descrição)';
-const nomeLoja = e => { const d0 = [...e.desc.entries()].sort((a,b)=>b[1]-a[1] || a[0].length-b[0].length)[0][0] || '(sem descrição)'; const d = d0.replace(/[\s*#-]*\d[\d\s\/.*#-]*$/,'').trim() || d0; return d.length>34 ? d.slice(0,33)+'…' : d; };
+const somaPor = (arr, keyFn) => { const mp = new Map(); for(const l of arr){ const k = keyFn(l), e = mp.get(k) || { v:0, n:0, desc:new Map(), l0:l }; e.v = round2(e.v + gastoDe(l)); e.n++; e.desc.set(l.desc, (e.desc.get(l.desc)||0)+1); mp.set(k, e); } return mp; };
+const chaveLoja = l => infoL(l).chave || normTxt(l.desc).slice(0,18) || '(sem descrição)';
+const nomeLoja = e => {
+  const i = e.l0 ? infoL(e.l0) : null;
+  if(i && i.tipo!=='loja'){ const n = i.tipo==='pix' ? 'Pix · '+i.nome : i.tipo==='manual' ? i.nome+(i.via?' (via '+i.via+')':'') : i.semLoja ? i.nome : i.nome+' (via NuPay)'; return n.length>34 ? n.slice(0,33)+'…' : n; }
+  if(i && i.nome) return i.nome;                                   // marca conhecida (iFood, Uber…)
+  const d0 = [...e.desc.entries()].sort((a,b)=>b[1]-a[1] || a[0].length-b[0].length)[0][0] || '(sem descrição)'; const d = d0.replace(/[\s*#-]*\d[\d\s\/.*#-]*$/,'').trim() || d0; return d.length>34 ? d.slice(0,33)+'…' : d; };
 function analiseGastos(){
   const m = month, per = gastosPer;
   const a = per==='mes' ? m : per==='3m' ? m-2 : -1e9, n = per==='mes' ? 1 : 3;
@@ -2994,6 +3060,87 @@ function analiseGastos(){
     ls.length && (vOutros>0 || fatura) ? h('div','shrink-0 mt-2 text-[0.66rem] text-dim leading-snug',
       vOutros>0 && total>0 ? `${pct(vOutros/total)} do gasto está em "Outros" (não reconhecido): corrija a categoria na aba Lançamentos e o app aprende a regra. ` : '',
       fatura ? 'Há pagamento de fatura contando como gasto: se você também importou a fatura, marque-o como (ignorar) para não contar em dobro.' : '') : null);
+}
+/* ── Pix e transferências: para quem foi, quando e quanto ── */
+let pixDir = 'env', pixAgrup = 'pessoa', pixSel = null;
+const linhasPeriodo = (a, b) => state.extrato.linhas.filter(l=>{ const x = mi(l.d.slice(0,7)); return x!=null && x>=a && x<=b; });
+const dataLonga = d => dataBR(d);
+function pixView(){
+  const m = month, per = gastosPer, a = per==='mes' ? m : per==='3m' ? m-2 : -1e9;
+  const todas = linhasPeriodo(a, m).filter(l=>infoL(l).tipo==='pix' && l.cat!==CAT_IGNORAR);
+  const base = todas.filter(l=> pixDir==='env' ? l.valor<0 : l.valor>0), abs = l => Math.abs(l.valor);
+  const outras = todas.filter(l=> pixDir==='env' ? l.valor>0 : l.valor<0);
+  const grupos = new Map();
+  for(const l of base){ const i = infoL(l), g = grupos.get(i.chave) || { chave:i.chave, nome:i.nome, v:0, ls:[] }; g.v = round2(g.v + abs(l)); g.ls.push(l); grupos.set(i.chave, g); }
+  const ultima = g => g.ls.reduce((s,l)=>l.d>s?l.d:s,'');
+  const lista = [...grupos.values()].sort((x,y)=>y.v-x.v), total = round2(sum(base, abs));
+  if(!lista.some(g=>g.chave===pixSel)) pixSel = lista[0] ? lista[0].chave : null;
+  const seletor = h('div','ctl',{role:'radiogroup','aria-label':'Período'}, GASTOS_PER.map(([k,l])=>
+    h('button','esc !h-6 !px-2 !text-[0.7rem]',{type:'button',role:'radio','aria-checked':String(gastosPer===k),onclick:()=>{ if(gastosPer!==k){ gastosPer = k; render(); } }}, l)));
+  const dirSel = h('div','ctl w-full',{role:'radiogroup','aria-label':'Direção'}, [['env','Enviados'],['rec','Recebidos']].map(([k,l])=>
+    h('button','esc !h-6 !px-2 !text-[0.7rem] flex-1 justify-center',{type:'button',role:'radio','aria-checked':String(pixDir===k),onclick:()=>{ if(pixDir!==k){ pixDir = k; pixSel = null; render(); } }}, `${l} · ${todas.filter(x=>k==='env'?x.valor<0:x.valor>0).length}`)));
+  const agrSel = h('div','ctl',{role:'radiogroup','aria-label':'Agrupar'}, [['pessoa','Por pessoa'],['data','Por data']].map(([k,l])=>
+    h('button','esc !h-6 !px-2 !text-[0.7rem]',{type:'button',role:'radio','aria-checked':String(pixAgrup===k),onclick:()=>{ if(pixAgrup!==k){ pixAgrup = k; render(); } }}, l)));
+  const detalhe = h('section','glass rounded-2xl p-4 flex flex-col min-h-0 overflow-hidden');
+  const linhasEl = [];
+  const desenhaDetalhe = ()=>{
+    linhasEl.forEach(([chave, el])=>el.classList.toggle('bg-fg/[.07]', chave===pixSel));
+    const g = grupos.get(pixSel);
+    if(!g){ detalhe.replaceChildren(h('div','flex-1 grid place-items-center text-sm text-dim text-center px-4', todas.length || outras.length ? `Nenhum Pix ${pixDir==='env'?'enviado':'recebido'} neste período.` : 'Nenhum Pix ou transferência neste período. Importe o extrato do mês (CSV/OFX) para ver para quem o dinheiro foi.')); return; }
+    const ds = g.ls.map(l=>l.d).sort(), ord = g.ls.slice().sort((x,y)=>x.d<y.d?1:x.d>y.d?-1:0);
+    detalhe.replaceChildren(
+      h('div','shrink-0 flex items-start justify-between gap-3',
+        h('div','min-w-0', h('div','text-[0.95rem] font-semibold truncate',{title:g.nome},g.nome),
+          h('div','text-[0.72rem] text-mut mt-0.5', `${g.ls.length} ${g.ls.length===1?'transferência':'transferências'} · de ${dataLonga(ds[0])} a ${dataLonga(ds[ds.length-1])}`)),
+        h('div','text-right shrink-0', h('div','num text-[1.15rem] font-semibold',h('span','pv',brl(g.v))), h('div','text-[0.66rem] text-dim',`média ${brl(round2(g.v/g.ls.length))}`))),
+      h('div','mt-3 flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 divide-y divide-hair fade-b', ord.map(l=>{
+        const sel = h('select','fld !h-7 !w-auto !text-[0.72rem] max-w-[9.5rem]',{'aria-label':'Categoria desta transferência'}, [...new Set([...opcoesCat(), l.cat])].map(o=>h('option',{value:o},o)));
+        sel.value = l.cat;
+        sel.addEventListener('change',()=>{ l.cat = sel.value; save(); toast('Categoria atualizada.'); });
+        return h('div','flex items-center gap-3 py-2 min-w-0',
+          h('span','num text-[0.8rem] w-[5.2rem] shrink-0',dataLonga(l.d)),
+          h('span','min-w-0 flex-1 truncate text-[0.72rem] text-dim',{title:l.desc},l.desc),
+          sel, h('span','num text-[0.84rem] font-medium w-24 text-right shrink-0',h('span','pv',brl(abs(l)))));
+      })),
+      h('p','shrink-0 mt-2 text-[0.66rem] text-dim leading-snug','Cada linha mostra o texto original do banco. Se um Pix foi para uma loja ou pessoa conhecida, troque a categoria para o dinheiro ir para o lugar certo na análise.'));
+    icons();
+  };
+  const pessoaRow = g => { const el = h('button','w-full text-left rounded-lg px-2 py-1.5 transition-colors hover:bg-fg/[.05] min-w-0',{type:'button',title:`${g.nome}: ${g.ls.length}× · última em ${dataLonga(ultima(g))}`,onclick:()=>{ pixSel = g.chave; desenhaDetalhe(); }},
+      h('div','flex items-center justify-between gap-2 min-w-0', h('span','truncate text-[0.82rem] text-fg/90',g.nome), h('span','num text-[0.82rem] font-medium shrink-0',h('span','pv',brl(g.v)))),
+      h('div','flex items-center justify-between gap-2 text-[0.66rem] text-dim', h('span','',`${g.ls.length}× · última ${dataLonga(ultima(g)).slice(0,5)}`), h('span','num',total>0?pct(g.v/total):'—')),
+      h('div','track !h-1 mt-[3px]', h('div','fill',{style:`width:${Math.max(2, total>0 ? g.v/lista[0].v*100 : 0)}%;background:linear-gradient(90deg, rgb(var(--indigo) / .55), rgb(var(--cyan)))`}))); linhasEl.push([g.chave, el]); return el; };
+  const dataRow = l => { const i = infoL(l), chave = i.chave, el = h('button','w-full text-left rounded-lg px-2 py-1.5 transition-colors hover:bg-fg/[.05] flex items-center gap-2 min-w-0',{type:'button',onclick:()=>{ pixSel = chave; desenhaDetalhe(); }},
+      h('span','num text-[0.78rem] text-dim w-[5.2rem] shrink-0',dataLonga(l.d)), h('span','truncate flex-1 text-[0.82rem] text-fg/90',{title:l.desc},i.nome), h('span','num text-[0.82rem] font-medium shrink-0',h('span','pv',brl(abs(l)))));
+    linhasEl.push([chave, el]); return el; };
+  const porData = base.slice().sort((x,y)=>x.d<y.d?1:x.d>y.d?-1:0);
+  const esquerda = h('section','glass rounded-2xl p-4 flex flex-col min-h-0 overflow-hidden',
+    h('div','flex items-center justify-between gap-2 mb-1 shrink-0', h('span','text-[0.95rem] font-semibold','Pix e transferências'), seletor),
+    h('div','shrink-0 text-[0.72rem] text-mut mb-2', pixDir==='env' ? 'Enviou ' : 'Recebeu ', h('b','text-fg num',h('span','pv',brl(total))), ` em ${base.length} ${base.length===1?'transferência':'transferências'} para ${lista.length} ${lista.length===1?'pessoa/empresa':'pessoas/empresas'}`),
+    h('div','shrink-0 mb-2 flex items-center gap-2', dirSel, agrSel),
+    lista.length ? h('div','flex-1 min-h-0 overflow-y-auto scroll-thin pr-1 flex flex-col gap-0.5 fade-b', pixAgrup==='pessoa' ? lista.map(pessoaRow) : porData.map(dataRow))
+      : h('div','flex-1 grid place-items-center text-sm text-dim text-center px-4', todas.length ? `Nenhum Pix ${pixDir==='env'?'enviado':'recebido'} neste período.` : 'Nenhum Pix ou transferência neste período. Importe o extrato do mês para ver para quem o dinheiro foi.'));
+  afterRender.push(desenhaDetalhe);
+  return [esquerda, detalhe];
+}
+/* NuPay sem o estabelecimento no extrato: você diz qual foi (iFood, 99…) e a categoria acompanha */
+const semLojaNuPay = () => state.extrato.linhas.filter(l=>!l.loja && lojaInfo(l.desc).semLoja && l.cat!==CAT_IGNORAR);
+function modalNuPay(){
+  const E = state.extrato, marcas = BRANDS_NUPAY.filter(b=>b[1]!=='Apple'&&b[1]!=='Google').map(b=>[b[1], b[2]]).filter((x,i,a)=>a.findIndex(y=>y[0]===x[0])===i);
+  modalVivo('Identificar compras via NuPay','max-w-2xl',redraw=>{
+    const ls = semLojaNuPay().slice().sort((x,y)=>x.d<y.d?1:x.d>y.d?-1:0);
+    return [
+      h('p','text-sm text-mut mb-3','O extrato do banco mostra só "NuPay", sem dizer a loja. Escolha qual foi cada compra (ou digite outra): o app guarda o nome e põe na categoria certa. Nada é alterado sem você escolher.'),
+      ls.length ? h('div','max-h-[55vh] overflow-y-auto scroll-thin divide-y divide-hair rounded-xl border border-hair', ls.map(l=>{
+        const sel = h('select','fld !h-8 !text-[0.78rem]',{'aria-label':'Qual foi a compra de '+dataBR(l.d)}, h('option',{value:''},'Escolher…'), ...marcas.map(([n])=>h('option',{value:n},n)));
+        sel.addEventListener('change',()=>{ if(!sel.value) return; const mk = marcas.find(x=>x[0]===sel.value); l.loja = sel.value; if(mk && mk[1] && catNomes().includes(mk[1]) && l.valor<0) l.cat = mk[1]; save(); redraw(); render(); });
+        const outro = h('input','fld !h-8 !text-[0.78rem]',{type:'text',placeholder:'ou digite a loja','aria-label':'Outra loja'});
+        outro.addEventListener('change',()=>{ const v = outro.value.trim(); if(!v) return; l.loja = v; save(); redraw(); render(); });
+        return h('div','grid grid-cols-[4.2rem_6.5rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 px-3 py-2',
+          h('span','num text-[0.78rem] text-dim',dataBR(l.d).slice(0,5)), h('span','num text-[0.82rem] text-right',h('span','pv',brl(Math.abs(l.valor)))), sel, outro);
+      })) : h('div','py-8 text-center text-sm text-dim','Tudo identificado. Nenhuma compra via NuPay sem loja.'),
+      h('div','flex justify-end mt-4', h('button','btn btn-primary',{type:'button',onclick:closeModal},'Fechar'))
+    ];
+  });
 }
 /* PDF: copiar e colar o texto (o app não lê o arquivo PDF; nada sai do computador) */
 function parseTextoPdf(txt, ano, fatura=false){
@@ -3068,7 +3215,7 @@ function viewExtrato(){
         save(); render(); if(n) toast(`${n} lançamento(s) parecido(s) também foram para "${sel.value}".`);
       });
       return h('div','rowh grid grid-cols-[4rem_minmax(0,1fr)_6.5rem_11rem_2rem] items-center gap-2 px-3 py-1',
-        h('span','num text-[0.78rem] text-dim',dataBR(l.d).slice(0,5)), h('span','truncate text-[0.8125rem]',{title:l.desc},l.desc),
+        h('span','num text-[0.78rem] text-dim',dataBR(l.d).slice(0,5)), h('span','truncate text-[0.8125rem]',{title:l.desc},rotuloLanc(l)),
         h('span',`num text-right text-[0.8125rem] ${l.valor>0?'text-mint':''}`,brl(l.valor)), sel,
         h('button','ibtn hover:!text-coral',{type:'button',title:'Remover lançamento','aria-label':'Remover lançamento',onclick:()=>{ E.linhas = E.linhas.filter(x=>x!==l); save(); render(); }}, ic('x','w-3.5 h-3.5')));
     }) : [h('div','py-10 text-center text-sm text-dim', ls.length ? 'Nada encontrado para essa busca.' : 'Sem lançamentos neste mês.')]));
@@ -3098,7 +3245,7 @@ function viewExtrato(){
       }))
     ] : h('p','text-sm text-dim','Importe um extrato para comparar o que foi planejado com o que foi gasto de verdade.'),
     h('p','text-[0.68rem] text-dim mt-2 shrink-0 leading-snug','"Planejado" vem das Despesas do mês (com parcelas e imposto); "Real" soma as saídas do extrato. Se importar também a fatura do cartão, marque o pagamento da fatura como (ignorar) para não contar duas vezes.'));
-  const modoSel = h('div','ctl',{role:'radiogroup','aria-label':'Visão dos gastos'}, [['analise','Análise'],['lanc','Lançamentos']].map(([k,l])=>h('button','esc !h-7 !px-3 !text-[0.78rem]',{type:'button',role:'radio','aria-checked':String(gastosModo===k),onclick:()=>{ if(gastosModo!==k){ gastosModo = k; render(); } }}, l)));
+  const modoSel = h('div','ctl',{role:'radiogroup','aria-label':'Visão dos gastos'}, [['analise','Análise'],['pix','Pix'],['lanc','Lançamentos']].map(([k,l])=>h('button','esc !h-7 !px-3 !text-[0.78rem]',{type:'button',role:'radio','aria-checked':String(gastosModo===k),onclick:()=>{ if(gastosModo!==k){ gastosModo = k; render(); } }}, l)));
   const vazio = !E.linhas.length;
   const cab = h('div','flex flex-wrap items-end justify-between gap-3 shrink-0',
     h('div','max-w-[70ch]',
@@ -3119,6 +3266,11 @@ function viewExtrato(){
       }}, ic('trash-2','w-4 h-4'),'Apagar extrato')));
   const aviso = !ls.length && mesesComDados.length ? h('div','glass rounded-2xl p-4 flex flex-wrap items-center gap-2 text-sm text-mut shrink-0','Sem lançamentos em '+fmtMes(month)+'. Meses com extrato:',
     ...mesesComDados.slice(0,8).map(m=>h('button','btn !h-7 !px-2.5 !text-[0.78rem]',{type:'button',onclick:()=>setMonth(m)},fmtMesCurto(m)))) : null;
+  const nupay = semLojaNuPay(), nupayV = round2(sum(nupay, l=>Math.abs(l.valor)));
+  const avisoNuPay = nupay.length ? h('div','glass rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3 text-sm text-mut shrink-0',
+    ic('circle-help','w-4 h-4 text-amber'),
+    h('span','flex-1 min-w-[14rem]', `${nupay.length} ${nupay.length===1?'compra':'compras'} via NuPay sem a loja no extrato (`, h('span','num pv',brl(nupayV)), '). Diga qual foi (iFood, 99…) para a análise ficar certa.'),
+    h('button','btn !h-8',{type:'button',onclick:modalNuPay}, 'Identificar')) : null;
   /* estado vazio no mesmo padrão das outras telas: ícone, frase curta e um único botão */
   const estadoVazio = h('section','glass rounded-2xl flex-1 min-h-[14rem] grid place-items-center p-8 text-center',
     h('div','max-w-sm',
@@ -3129,8 +3281,8 @@ function viewExtrato(){
   const listaCard = h('section','glass rounded-2xl overflow-hidden flex flex-col min-h-0 max-h-[32rem] xl:max-h-none',
     h('div','flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-hair shrink-0', h('div','text-[0.8125rem] font-semibold text-mut flex items-center gap-2', ic('list','w-4 h-4 text-dim'),'Lançamentos de '+fmtMes(month)), busca),
     h('div','flex-1 min-h-0 overflow-auto scroll-thin', h('div','min-w-[36rem]', lista)));
-  return h('div','flex flex-col gap-4 xl:h-full min-h-0 fade-in', cab, aviso, vazio ? null : kpis,
-    vazio ? estadoVazio : h('div','grid grid-cols-1 xl:grid-cols-[5fr_7fr] gap-4 xl:flex-1 min-h-0 [&>*]:min-w-0', gastosModo==='analise' ? [analiseGastos(), comp] : [comp, listaCard]));
+  return h('div','flex flex-col gap-4 xl:h-full min-h-0 fade-in', cab, aviso, vazio ? null : avisoNuPay, vazio ? null : kpis,
+    vazio ? estadoVazio : h('div','grid grid-cols-1 xl:grid-cols-[5fr_7fr] gap-4 xl:flex-1 min-h-0 [&>*]:min-w-0', gastosModo==='analise' ? [analiseGastos(), comp] : gastosModo==='pix' ? pixView() : [comp, listaCard]));
 }
 let buscaExtrato = '';
 
