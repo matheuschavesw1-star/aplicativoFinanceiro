@@ -888,25 +888,29 @@ function parcPills(k, n, fino=false){
     h('span',`${fino?'h-1.5':'h-2.5'} flex-1 rounded-full ${i<k?'bg-indigo':'bg-fg/[0.07] ring-1 ring-inset ring-line'}`,{title:i<k?`Parcela ${i+1}: paga/atual`:`Parcela ${i+1}: futura`})));
 }
 
+/* Próximos 6 meses: uma coluna por mês com mês · % comprometido, uma barra horizontal (a barra cheia é a receita do mês) e "sobra / faltam".
+   Funciona em faixa baixa porque não depende de altura: a comparação entre meses fica na largura da barra. */
 function miniProjecao(esc='tudo'){
   const rows = Array.from({length:6},(_,i)=>summary(month+i, esc));
-  const max = (Math.max(...rows.map(r=>Math.max(r.receita,r.comprometido))) * 1.06) || 1;
+  const ap = mesApertado(esc);
+  const kfmt = v => { const n = Math.abs(v); return n>=1000 ? `R$ ${(n/1000).toFixed(1).replace('.',',')}k` : brl(n); };
   const cols = rows.map(r=>{
-    const parc = r.porTipo.Parcelada||0, fix = r.desp - parc, imp = r.tax.imposto;
-    const T = TONE[r.st];
-    const seg = (v,bg) => v>0 ? h('div','w-full',{style:`flex:${v} 1 0;min-height:1px;background:${bg}`}) : null;
-    const kfmt = v => v>=1000 ? `R$ ${(v/1000).toFixed(1).replace('.',',')}k` : brl(v);
-    return h('div','flex flex-col min-h-0 min-w-0 h-full rounded-lg',{title:`${fmtMesLongo(r.m)} — comprometido ${brl(r.comprometido)} de ${brl(r.receita)} (${r.p==null?'n/d':pct(r.p)})`,tabindex:'0',role:'img',
-      'aria-label':`${fmtMesLongo(r.m)}: ${r.p==null?'sem receita':pct(r.p)+' da receita comprometida'}; comprometido ${brl(r.comprometido)} de ${brl(r.receita)}; fixas ${brl(fix)}, parcelas ${brl(parc)}, imposto ${brl(imp)}`},
-      h('div',`num text-[0.7rem] text-center font-semibold ${T.text}`, r.p==null?'–':pct(r.p)),
-      h('div','num text-[0.62rem] text-dim text-center leading-none mt-0.5 truncate', h('span','pv',kfmt(r.comprometido))),
-      h('div','relative flex-1 min-h-0 mt-1',
-        h('div','absolute inset-x-[27%] bottom-0 flex flex-col-reverse rounded-t-md overflow-hidden',{style:`height:${r.comprometido/max*100}%`},
-          seg(fix,'rgb(var(--indigo))'), seg(parc,'rgb(var(--indigo) / .42)'), seg(imp,'rgb(var(--amber))')),
-        r.receita>0 ? h('div','absolute inset-x-[12%] border-t-2 border-dashed border-income',{style:`bottom:${r.receita/max*100}%`}) : null),
-      h('div','text-center text-[0.68rem] text-dim mt-1 font-medium', fmtMesCurto(r.m)));
+    const parc = r.porTipo.Parcelada||0, fix = r.desp - parc, imp = r.tax.imposto, T = TONE[r.st];
+    const base = Math.max(r.receita, r.comprometido) || 1;               // sem receita ou estourado: a barra usa o comprometido como 100%
+    const seg = (v,bg) => v>0 ? h('div','h-full',{style:`width:${v/base*100}%;background:${bg}`}) : null;
+    const apertado = ap && ap.m===r.m;
+    const sobra = r.receita>0 ? round2(r.receita - r.comprometido) : null;
+    return h('div',`min-w-0 rounded-lg px-2 py-1.5 flex flex-col justify-center gap-1.5 ${apertado?'ring-1 ring-inset ring-amber/30 bg-amber/[.05]':''}`,{title:`${fmtMesLongo(r.m)} — comprometido ${brl(r.comprometido)} de ${brl(r.receita)} (${r.p==null?'n/d':pct(r.p)})`,tabindex:'0',role:'img',
+      'aria-label':`${fmtMesLongo(r.m)}: ${r.p==null?'sem receita':pct(r.p)+' da receita comprometida'}; comprometido ${brl(r.comprometido)} de ${brl(r.receita)}; fixas ${brl(fix)}, parcelas ${brl(parc)}, imposto ${brl(imp)}${apertado?'; mês mais apertado':''}`},
+      h('div','flex items-baseline justify-between gap-2',
+        h('span','text-[0.78rem] font-medium text-fg/90',fmtMesCurto(r.m)),
+        h('span',`num text-[0.95rem] font-semibold leading-none ${T.text}`, r.p==null?'–':pct(r.p))),
+      h('div','h-2.5 rounded-full overflow-hidden bg-fg/[0.07] ring-1 ring-inset ring-line flex',
+        seg(fix,'rgb(var(--indigo))'), seg(parc,'rgb(var(--indigo) / .42)'), seg(imp,'rgb(var(--amber))')),
+      h('div',`num text-[0.68rem] truncate ${sobra!=null && sobra<0 ? 'text-coral' : 'text-mut'}`,
+        sobra==null ? 'sem receita' : [sobra<0?'faltam ':'sobram ', h('span','pv',kfmt(sobra))]));
   });
-  return h('div','grid grid-cols-6 gap-1.5 flex-1 min-h-0',{role:'group','aria-label':'Comprometimento mensal nos próximos 6 meses (use Tab para ouvir cada mês)'}, cols);
+  return h('div','grid grid-cols-3 lg:grid-cols-6 gap-2 flex-1 min-h-0 content-center',{role:'group','aria-label':'Comprometimento mensal nos próximos 6 meses (use Tab para ouvir cada mês)'}, cols);
 }
 
 const expandidas = new Set();   // categorias abertas no painel (clique)
@@ -1109,7 +1113,7 @@ function viewPainel(){
           h('span','flex items-center gap-1',h('i','w-2 h-2 rounded-sm',{style:'background:rgb(var(--indigo))'}),'Fixas'),
           h('span','flex items-center gap-1',h('i','w-2 h-2 rounded-sm',{style:'background:rgb(var(--indigo) / .42)'}),'Parcelas'),
           h('span','flex items-center gap-1',h('i','w-2 h-2 rounded-sm',{style:'background:rgb(var(--amber))'}),'Imposto'),
-          h('span','flex items-center gap-1',h('i','w-3 border-t-2 border-dashed border-income'),'Receita')))),
+          h('span','flex items-center gap-1',h('i','w-3 h-2 rounded-sm bg-fg/[0.07] ring-1 ring-inset ring-line'),'Receita')))),
     miniProjecao(escopo));
 
   /* ── Onde mais gastei (extrato importado) ── */
@@ -2337,7 +2341,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-05 d · Painel em 3 colunas altas (Pagamentos, Por categoria, Onde gastei + Parcelas), Compras planejadas na aba Compras';
+const APP_VERSAO = '2026-12-05 e · Painel em 3 colunas altas, Compras planejadas na aba Compras, Próximos 6 meses em barras horizontais';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
