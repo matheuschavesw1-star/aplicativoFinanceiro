@@ -461,7 +461,7 @@ function migrar(s){
   const R = g(s,'reserva',{}); g(R,'saldo',0); g(R,'metaMeses',6); g(R,'custoRef',0); g(R,'aporte',0); g(R,'rend',0.8); g(R,'cobreEmpresa',false); if(!Array.isArray(R.historico)){ R.historico = []; mudou = true; }
   const AG = g(s,'agenda',{}); g(AG,'saldoInicial',{}); g(AG,'compras',false); g(s.params,'impostoDia',20);
   const E = g(s,'extrato',{}); if(!Array.isArray(E.linhas)){ E.linhas = []; mudou = true; } if(!Array.isArray(E.arquivos)){ E.arquivos = []; mudou = true; } g(E,'regras',{});
-  g(E,'conciliacoes',{}); if(!Array.isArray(E.recorrenciasIgnoradas)){ E.recorrenciasIgnoradas = []; mudou = true; }   // vínculos extrato × despesa; recorrências descartadas
+  g(E,'conciliacoes',{}); g(E,'vinculos',{}); if(!Array.isArray(E.recorrenciasIgnoradas)){ E.recorrenciasIgnoradas = []; mudou = true; }   // vínculos extrato × despesa; recorrências descartadas
   if(!Array.isArray(s.dividas)){ s.dividas = []; mudou = true; }
   g(s,'fechamentos',{}); g(s,'limites',{});                                                                              // meses revisados; limite mensal por categoria
   return mudou;
@@ -1091,18 +1091,19 @@ function viewPainel(){
   /* ── Saldo livre (compacto) ── */
   const RI = reservaInfo();
   const reservaBtn = RI.R.historico.length ? h('button','text-mut hover:text-fg whitespace-nowrap',{type:'button',title:'Abrir a Reserva',onclick:()=>irPara('reserva')}, ic('piggy-bank','w-3.5 h-3.5 inline -mt-0.5 mr-1'),'Reserva ',h('span','num text-fg font-medium',h('span','pv',brl(RI.saldo))), ' · cobre '+fmtMeses(RI.cobertura)+(fmtMeses(RI.cobertura)==='1'?' mês':' meses')) : null;
-  const totalRef = Math.max(S.receita, S.comprometido);
+  const CX = escopo==='empresa' ? null : cartaoMes(month), SX = cartaoSaldo(S, CX);
+  const totalRef = Math.max(SX.receita, SX.comprometido);
   const segs = [
     ['Fixas', S.porTipo.Fixa||0, '--indigo', 1], ['Parceladas', S.porTipo.Parcelada||0, '--indigo', .42], ['Únicas', S.porTipo['Única']||0, '--dim', 1],
-    ['Imposto', S.tax.imposto, '--amber', 1], ['Livre', Math.max(0,S.saldo), '--mint', 1]
+    ['Imposto', S.tax.imposto, '--amber', 1], ['Cart\u00e3o', CX ? CX.total : 0, '--coral', 1], ['Livre', Math.max(0,SX.saldo), '--mint', 1]
   ].filter(s=>s[1]>0);
   const mkSaldo = cls => h('section',`glass rounded-2xl px-4 py-3 overflow-hidden flex flex-col justify-between gap-1.5 min-h-0 max-lg:min-h-[9rem] ${cls}`,
     h('div','flex items-center justify-between gap-3 min-h-0 flex-1',
       h('div','min-w-0 flex flex-col justify-center gap-1',
-        h('div','flex items-center gap-2 flex-wrap', h('div','eyebrow','Saldo livre · '+fmtMes(month)+(escopo!=='tudo'?' · '+rotuloEscopo():'')), pill(S.st, STATUS_TXT[S.st].badge)),
-        h('div','', heroMoney(S.saldo, `text-[2.3rem] font-bold ${S.saldo>=0?'text-mint':'text-coral'}`))),
-      h('div','w-[5.2rem] h-[4.4rem] shrink-0 hidden sm:block',{title:STATUS_TXT[S.st].frase}, gauge(S, true))),
-    h('p','text-[0.74rem] text-mut leading-snug text-pretty shrink-0', S.receita>0 ? `Sobra após ${brl(S.comprometido)} comprometidos da receita de ${brl(S.receita)}` : 'Nenhuma receita cadastrada para este mês', reservaBtn ? ' · ' : '.', reservaBtn),
+        h('div','flex items-center gap-2 flex-wrap', h('div','eyebrow','Saldo livre · '+fmtMes(month)+(escopo!=='tudo'?' · '+rotuloEscopo():'')), pill(SX.st, STATUS_TXT[SX.st].badge)),
+        h('div','', heroMoney(SX.saldo, `text-[2.3rem] font-bold ${SX.saldo>=0?'text-mint':'text-coral'}`))),
+      h('div','w-[5.2rem] h-[4.4rem] shrink-0 hidden sm:block',{title:STATUS_TXT[SX.st].frase}, gauge(SX, true))),
+    h('p','text-[0.74rem] text-mut leading-snug text-pretty shrink-0', CX && CX.total>0 ? cartaoFrase(S, CX) : S.receita>0 ? `Sobra após ${brl(S.comprometido)} comprometidos da receita de ${brl(S.receita)}` : 'Nenhuma receita cadastrada para este mês', reservaBtn ? ' · ' : '.', reservaBtn),
     h('div','shrink-0',
       h('div','flex gap-[3px] h-2',{role:'img','aria-label':'Composição da receita do mês: '+(segs.map(([l,v])=>`${l} ${brl(v)}`).join('; ')||'sem dados')},
         segs.length ? segs.map(([l,v,c,o])=>h('div','h-full rounded-[5px] first:rounded-l-full last:rounded-r-full',{title:`${l}: ${brl(v)}`,style:`flex:${v/totalRef} 1 0;background:rgb(var(${c}) / ${o})`})) : h('div','h-full w-full rounded-full bg-fg/[0.07]')),
@@ -2345,7 +2346,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-05 n · Economize × Dívidas (quitar com a reserva acima do piso)';
+const APP_VERSAO = '2026-12-06 a · Cartão no Saldo livre, vínculos aprendidos e IA na conciliação';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
@@ -2671,26 +2672,39 @@ async function lerTexto(file){
 const gastoDe = l => (l.cat && l.cat!==CAT_ENTRADA && l.cat!==CAT_IGNORAR) ? -l.valor : 0;
 const entradaDe = l => l.cat===CAT_ENTRADA ? l.valor : 0;
 const linhasDoMes = m => state.extrato.linhas.filter(l=>mi(l.d.slice(0,7))===m);
-function importarLinhas(nome, brutas, inverter){
-  const E = state.extrato, sinal = inverter ? -1 : 1;
+function importarLinhas(nome, brutas, inverter, origem){
+  const E = state.extrato, sinal = inverter ? -1 : 1, cartao = origem==='cartao';
   const chave = l => `${l.d}|${l.valor}|${normTxt(l.desc)}`;
-  const ja = new Map(); for(const l of E.linhas) ja.set(chave(l), (ja.get(chave(l))||0)+1);
-  const vistos = new Map(); let dup = 0; const novas = [];
+  const ja = new Map(); for(const l of E.linhas){ const k = chave(l); if(!ja.has(k)) ja.set(k, []); ja.get(k).push(l); }
+  const vistos = new Map(); let dup = 0, marc = 0; const novas = [];
   for(const b of brutas){
     const l = { d:b.d, desc:b.desc||'(sem descrição)', valor: round2(b.valor*sinal) };
     const k = chave(l), n = (vistos.get(k)||0)+1; vistos.set(k,n);
-    if(n <= (ja.get(k)||0)){ dup++; continue; }
-    novas.push({ id:uid(), d:l.d, desc:l.desc, valor:l.valor, cat:categoriaAuto(l.desc, l.valor) });
+    const ex = ja.get(k) || [];
+    if(n <= ex.length){   // já existe: não duplica; se agora veio como fatura de cartão, só marca a origem
+      dup++; const e = ex[n-1];
+      if(cartao && e.origem!=='cartao'){ e.origem = 'cartao'; marc++; if(e.valor>0 && e.cat===CAT_ENTRADA && /pagamento|pgto|pagto|fatura/.test(normTxt(e.desc))) e.cat = CAT_IGNORAR; }
+      continue;
+    }
+    const nl = { id:uid(), d:l.d, desc:l.desc, valor:l.valor, cat:categoriaAuto(l.desc, l.valor) };
+    if(cartao){
+      nl.origem = 'cartao';
+      if(nl.valor>0 && /pagamento|pgto|pagto|fatura/.test(normTxt(nl.desc))) nl.cat = CAT_IGNORAR;   // pagamento da fatura não é receita nem estorno
+    }
+    novas.push(nl);
   }
   E.linhas.push(...novas); E.linhas.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
-  E.arquivos.push({ nome, em:new Date().toISOString().slice(0,10), n:novas.length });
+  E.arquivos.push(Object.assign({ nome, em:new Date().toISOString().slice(0,10), n:novas.length }, cartao ? { origem:'cartao' } : {}));
   save();
-  return { novas, dup };
+  return { novas, dup, marc };
 }
 function modalImportar(nome, res){
   const ls = res.linhas, pos = ls.filter(l=>l.valor>0).length, neg = ls.filter(l=>l.valor<0).length;
   const pareceFatura = ls.length>=5 && neg===0 && pos>0;
   const cb = h('input',{type:'checkbox',class:'mt-0.5 w-4 h-4 accent-[rgb(var(--accent-primary))]'}); cb.checked = pareceFatura;
+  const selO = h('select','fld !h-8 !w-auto',{'aria-label':'Tipo do arquivo'}, h('option',{value:'conta'},'Extrato de conta'), h('option',{value:'cartao'},'Fatura de cartão'));
+  selO.value = res.origem || (pareceFatura ? 'cartao' : 'conta');
+  const dicaO = h('div','text-[0.7rem] text-dim mt-1 leading-snug');
   const info = h('div','text-sm text-mut'), amostra = h('div','mt-3 rounded-xl border border-hair divide-y divide-hair text-[0.8rem] max-h-44 overflow-auto scroll-thin');
   const desenha = ()=>{
     const s = cb.checked ? -1 : 1, ent = sum(ls.filter(l=>l.valor*s>0), l=>l.valor*s), sai = sum(ls.filter(l=>l.valor*s<0), l=>-l.valor*s);
@@ -2699,19 +2713,26 @@ function modalImportar(nome, res){
       h('div','mt-1',`Entradas ${brl(ent)} · Saídas ${brl(sai)}`));
     amostra.replaceChildren(...ls.slice(0,6).map(l=>h('div','grid grid-cols-[4.5rem_minmax(0,1fr)_6.5rem] gap-2 px-3 py-1.5',
       h('span','num text-dim',dataBR(l.d).slice(0,5)), h('span','truncate',l.desc||'(sem descrição)'), h('span',`num text-right ${l.valor*s<0?'':'text-mint'}`,brl(l.valor*s)))));
+    dicaO.textContent = selO.value==='cartao'
+      ? 'As compras entram no Saldo livre quando não estão no seu plano (Despesas). Se o app já tem estes lançamentos, eles só são marcados como cartão, sem duplicar.'
+      : 'Extrato da conta bancária: os gastos aparecem no Onde mais gastei e no Fechamento, mas não reduzem o Saldo livre.';
   };
-  cb.addEventListener('change',desenha); desenha();
+  cb.addEventListener('change',desenha);
+  selO.addEventListener('change',()=>{ if(neg===0 && pos>0) cb.checked = selO.value==='cartao'; desenha(); });
+  desenha();
   const m = openModal(['Importar extrato','max-w-xl'],
     h('div','text-sm font-medium truncate mb-2',nome), info, amostra,
     res.aviso ? h('p','text-xs text-amber mt-2',res.aviso) : null,
+    h('div','mt-4 flex items-center gap-2 text-sm text-mut flex-wrap','Este arquivo é de:', selO), dicaO,
     h('label','flex gap-2 items-start text-sm mt-4 cursor-pointer', cb, h('span','',
       'Inverter os sinais ', h('span','text-dim text-xs block','Marque se os gastos aparecem como valores positivos (comum em fatura de cartão). Nas "Saídas" acima devem estar as compras.'))),
     h('div','flex justify-end gap-2 mt-5',
       h('button','btn',{type:'button',onclick:closeModal},'Cancelar'),
       h('button','btn btn-primary',{type:'button',onclick:()=>{
-        const r = importarLinhas(nome, ls, cb.checked); closeModal();
-        if(r.novas.length) month = mi(r.novas.map(l=>l.d).sort().pop().slice(0,7));
-        render(); toast(`${r.novas.length} lançamento(s) importado(s)${r.dup?` · ${r.dup} já existia(m)`:''}.`);
+        const r = importarLinhas(nome, ls, cb.checked, selO.value); closeModal();
+        const ref = r.novas.length ? r.novas : (r.marc ? ls : []);
+        if(ref.length) month = mi(ref.map(l=>l.d).sort().pop().slice(0,7));
+        render(); toast(`${r.novas.length} lançamento(s) importado(s)${r.dup?` · ${r.dup} já existia(m)`:''}${r.marc?` · ${r.marc} marcado(s) como cartão`:''}.`);
       }}, ic('download','w-4 h-4'),'Importar')));
   return m;
 }
@@ -2832,55 +2853,163 @@ function itensDoMes(m){
   return it.sort((a,b)=>(a.dia||99)-(b.dia||99));
 }
 function sugerirConciliacoes(m){
-  const E = state.extrato, usadas = new Set(Object.keys(E.conciliacoes));
+  const E = state.extrato, usadas = new Set(Object.keys(E.conciliacoes)), vinc = E.vinculos || {};
   const itens = itensDoMes(m).filter(i=>!ehPago(i.id,m));
   const cands = linhasDoMes(m).filter(l=>l.valor<0 && !usadas.has(l.id));   // estornos e entradas (valor positivo) nunca viram pagamento
   const pares = [];
   for(const i of itens) for(const l of cands){
-    const dif = round2(Math.abs(l.valor) - i.v), rel = i.v ? Math.abs(dif)/i.v : 1, comum = semelhante(i.desc, l.desc);
+    const dif = round2(Math.abs(l.valor) - i.v), rel = i.v ? Math.abs(dif)/i.v : 1;
+    const chave = chaveDesc(l.desc), aprend = !!chave && vinc[chave]===i.id;   // aprend: você já confirmou este mesmo lançamento (ex.: Pix para a mesma pessoa) como esta conta
+    const comum = aprend || semelhante(i.desc, l.desc), dd = i.dia ? Math.abs(+l.d.slice(8,10) - i.dia) : 0;
     let nivel = null, score = 0;
-    if(!comum && i.dia && Math.abs(+l.d.slice(8,10) - i.dia) > 5) continue;   // só o valor igual não basta: a data também precisa ser próxima do vencimento
+    if(!comum && i.dia && dd > 5) continue;   // só o valor igual não basta: a data também precisa ser próxima do vencimento
+    if(aprend && i.dia && dd > 10) continue;
     if(Math.abs(dif) < 0.01){ nivel = comum ? 'alta' : 'média'; score = comum ? 100 : 60; }
     else if(rel <= 0.05 && comum){ nivel = 'média'; score = 50; }
+    else if(aprend && rel <= 0.2){ nivel = 'média'; score = 45; }
     if(!nivel) continue;
-    if(i.dia) score -= Math.min(Math.abs(+l.d.slice(8,10) - i.dia), 20) * 0.5;
-    pares.push({ i, l, dif, nivel, score });
+    if(aprend) score += 20;
+    if(i.dia) score -= Math.min(dd, 20) * 0.5;
+    pares.push({ i, l, dif, nivel, score, aprend });
   }
   pares.sort((a,b)=>b.score-a.score);
   const ui = new Set(), ul = new Set(), out = new Map();
   for(const p of pares){ if(ui.has(p.i.id) || ul.has(p.l.id)) continue; ui.add(p.i.id); ul.add(p.l.id); out.set(p.i.id, p); }
   return out;
 }
+/* IA local (Ollama): só ESCOLHE entre linhas que o app já filtrou por valor (até 30% de diferença) e data (até 10 dias do vencimento).
+   Ela lê só o nome da conta e o texto das linhas; não recebe valores nem faz conta. O resultado é sempre uma sugestão que você confirma. */
+async function iaEscolherLinha(i, ls){
+  const lista = ls.map((l,n)=>`${n+1}) ${dataBR(l.d).slice(0,5)} ${l.desc}`).join('\n');
+  const ctl = new AbortController(), t = setTimeout(()=>ctl.abort(), 90000);
+  try{
+    const r = await fetch(IA_URL+'/api/chat', { method:'POST', signal:ctl.signal, headers:{ 'content-type':'application/json' },
+      body: JSON.stringify({ model:iaModelo(), stream:false, format:'json', options:{ temperature:0, num_ctx:2048, num_predict:30 },
+        messages:[
+          { role:'system', content:'Você casa uma conta a pagar com uma linha de extrato bancário. Responda SOMENTE com JSON no formato {"escolha": N}, onde N é o número da linha cujo nome do beneficiário ou do estabelecimento tem relação clara com a conta (por exemplo, uma distribuidora de energia com conta de luz, uma empresa de saneamento com conta de água, uma operadora com conta de celular). Se nenhuma linha tiver relação clara, responda {"escolha": null}. Na dúvida, responda null. Não faça contas.' },
+          { role:'user', content:`Conta a pagar: "${i.desc}"${i.dia?` (vence dia ${i.dia})`:''}\nLinhas do extrato:\n${lista}` }] }) });
+    if(!r.ok) return null;
+    const j = await r.json(); let o; try{ o = JSON.parse(j.message.content); }catch(e){ return null; }
+    const n = o && o.escolha!=null ? Number(o.escolha) : NaN;
+    return Number.isInteger(n) && n>=1 && n<=ls.length ? n-1 : null;
+  }catch(e){ return null; } finally { clearTimeout(t); }
+}
+async function iaConciliar(m, itens, sug, iaSug, ia, redraw){
+  if(ia.rodando) return;
+  await iaChecar();
+  if(iaStatus.ok!==true){ toast('A IA local está desligada. Ligue-a (aba Assistente) e tente de novo.'); return; }
+  const E = state.extrato;
+  const usadas = new Set([...Object.keys(E.conciliacoes), ...[...sug.values()].map(p=>p.l.id), ...[...iaSug.values()].map(p=>p.l.id)]);
+  const pend = itens.filter(i=>!ehPago(i.id,m) && !sug.has(i.id) && !iaSug.has(i.id));
+  const todas = linhasDoMes(m).filter(l=>l.valor<0);
+  ia.rodando = true; let achou = 0, n = 0;
+  for(const i of pend){
+    n++; ia.prog = `${n}/${pend.length}`; redraw();
+    const cand = todas.filter(l=>!usadas.has(l.id)).map(l=>({ l, dif: round2(Math.abs(l.valor) - i.v) }))
+      .filter(x=>i.v>0 && Math.abs(x.dif)/i.v <= 0.30 && (!i.dia || Math.abs(+x.l.d.slice(8,10) - i.dia) <= 10))
+      .sort((a,b)=>Math.abs(a.dif)-Math.abs(b.dif)).slice(0,10);
+    if(!cand.length) continue;
+    const esc = await iaEscolherLinha(i, cand.map(x=>x.l));
+    if(esc!=null){ const x = cand[esc]; iaSug.set(i.id, { i, l:x.l, dif:x.dif, nivel:'baixa', ia:true }); usadas.add(x.l.id); achou++; }
+  }
+  ia.rodando = false; ia.prog = ''; ia.feito = true; redraw();
+  toast(achou ? `A IA sugeriu ${achou} de ${pend.length} conta(s). Confira cada uma antes de confirmar.` : 'A IA não achou correspondência segura nas contas que sobraram.');
+}
 function modalConciliar(m){
-  const E = state.extrato, k = miStr(m), ignoradas = new Set();
+  const E = state.extrato, k = miStr(m), ignoradas = new Set(), iaSug = new Map(), ia = { rodando:false, prog:'', feito:false };
   modalVivo(`Conciliar ${fmtMesLongo(m)}`,'max-w-3xl',redraw=>{
     const itens = itensDoMes(m), sug = sugerirConciliacoes(m);
     const concDe = id => { const e = Object.entries(E.conciliacoes).find(([,v])=>v.despesaId===id && v.mes===k); return e ? { lid:e[0], l:E.linhas.find(x=>x.id===e[0]) } : null; };
     const nConc = itens.filter(i=>concDe(i.id)).length, nPag = itens.filter(i=>ehPago(i.id,m)).length;
     const linhaTxt = l => l ? `${dataBR(l.d).slice(0,5)} · ${l.desc}` : '(lançamento removido do extrato)';
+    const confirmar = (i, l) => { E.conciliacoes[l.id] = { despesaId:i.id, mes:k }; const ch = chaveDesc(l.desc); if(ch) E.vinculos[ch] = i.id; marcaPago(i.id,m,true); redraw(); };
+    const nv = Object.keys(E.vinculos).length;
+    const sobram = itens.filter(i=>!ehPago(i.id,m) && !sug.has(i.id) && !iaSug.has(i.id)).length;
     return [
-      h('p','text-sm text-mut mb-3','O app compara as contas planejadas e ainda não pagas com as saídas do extrato e sugere pares. Nada é marcado sozinho: você confirma cada um, e dá para desfazer. Estornos e entradas nunca contam como pagamento.'),
+      h('p','text-sm text-mut mb-3','O app compara as contas planejadas e ainda não pagas com as saídas do extrato e sugere pares. Nada é marcado sozinho: você confirma cada um, e dá para desfazer. Estornos e entradas nunca contam como pagamento. Ao confirmar, o app lembra o vínculo (por exemplo, o Pix para a mesma pessoa) e o reconhece nos próximos meses.'),
       h('div','text-xs text-dim mb-2',`${nPag} de ${itens.length} contas marcadas como pagas · ${nConc} conciliadas com o extrato`),
+      sobram>0 ? h('div','flex items-center gap-2 mb-2 flex-wrap',
+        h('button','btn !h-8 !text-[0.76rem]',{type:'button',disabled:ia.rodando,title:'A IA local (Ollama) sugere uma linha para as contas sem correspondência. Só sugere: você confirma.',onclick:()=>iaConciliar(m, itens, sug, iaSug, ia, redraw)},
+          ic('sparkles','w-3.5 h-3.5'), ia.rodando ? `IA analisando ${ia.prog}…` : ia.feito ? 'Pedir de novo à IA local' : 'Pedir ajuda da IA local'),
+        h('span','text-[0.68rem] text-dim','Para contas sem correspondência. Roda neste computador e só sugere.')) : null,
+      nv ? h('div','text-[0.68rem] text-dim mb-2 flex items-center gap-2 flex-wrap', `${nv} vínculo${nv===1?'':'s'} aprendido${nv===1?'':'s'}.`,
+        h('button','underline underline-offset-2 hover:text-fg',{type:'button',onclick:()=>{ const bk = Object.assign({}, E.vinculos); E.vinculos = {}; save(); redraw(); toast('Vínculos esquecidos.','Desfazer',()=>{ E.vinculos = bk; save(); redraw(); }); }},'Esquecer todos')) : null,
       itens.length ? h('div','max-h-[50vh] overflow-y-auto scroll-thin divide-y divide-hair rounded-xl border border-hair', itens.map(i=>{
-        const c = concDe(i.id), p = sug.get(i.id), pago = ehPago(i.id,m);
+        const c = concDe(i.id), p = sug.get(i.id) || iaSug.get(i.id), pago = ehPago(i.id,m);
         let meio, acao;
         if(c){
           meio = h('div','text-[0.76rem] text-mint min-w-0', h('span','truncate block',{title:linhaTxt(c.l)},'Conciliada com: '+linhaTxt(c.l)));
-          acao = h('button','btn !h-8 !text-[0.74rem]',{type:'button',onclick:()=>{ delete E.conciliacoes[c.lid]; marcaPago(i.id,m,false); redraw(); }}, 'Desfazer');
+          acao = h('button','btn !h-8 !text-[0.74rem]',{type:'button',onclick:()=>{ delete E.conciliacoes[c.lid]; const ch = c.l ? chaveDesc(c.l.desc) : ''; if(ch && E.vinculos[ch]===i.id) delete E.vinculos[ch]; marcaPago(i.id,m,false); redraw(); }}, 'Desfazer');
         } else if(pago){
           meio = h('span','text-[0.76rem] text-dim','Já marcada como paga (sem vínculo com o extrato).'); acao = null;
         } else if(p && !ignoradas.has(i.id)){
           meio = h('div','min-w-0 text-[0.76rem]', h('div','truncate',{title:linhaTxt(p.l)},linhaTxt(p.l)),
-            h('div','text-[0.68rem] text-dim', 'extrato ', h('span','num',brl(Math.abs(p.l.valor))), p.dif ? [' · diferença ', h('span',`num ${p.dif>0?'text-coral':'text-mint'}`,(p.dif>0?'+':'')+brl(p.dif))] : ' · valor igual', ' · ', h('span',p.nivel==='alta'?'text-mint':'text-amber',`confiança ${p.nivel}`)));
+            h('div','text-[0.68rem] text-dim', 'extrato ', h('span','num',brl(Math.abs(p.l.valor))), p.dif ? [' · diferença ', h('span',`num ${p.dif>0?'text-coral':'text-mint'}`,(p.dif>0?'+':'')+brl(p.dif))] : ' · valor igual', ' · ',
+              h('span',p.nivel==='alta'?'text-mint':'text-amber',`confiança ${p.nivel}`), p.aprend ? ' · vínculo aprendido' : '', p.ia ? ' · sugestão da IA, confira' : ''));
           acao = h('div','flex gap-1',
-            h('button','btn btn-primary !h-8 !text-[0.74rem]',{type:'button',onclick:()=>{ E.conciliacoes[p.l.id] = { despesaId:i.id, mes:k }; marcaPago(i.id,m,true); redraw(); }}, 'Confirmar'),
-            h('button','ibtn',{type:'button',title:'Não é este lançamento','aria-label':'Ignorar sugestão',onclick:()=>{ ignoradas.add(i.id); redraw(); }}, ic('x','w-4 h-4')));
+            h('button','btn btn-primary !h-8 !text-[0.74rem]',{type:'button',onclick:()=>confirmar(i, p.l)}, 'Confirmar'),
+            h('button','ibtn',{type:'button',title:'Não é este lançamento','aria-label':'Ignorar sugestão',onclick:()=>{ ignoradas.add(i.id); iaSug.delete(i.id); redraw(); }}, ic('x','w-4 h-4')));
         } else { meio = h('span','text-[0.76rem] text-dim','Sem correspondência no extrato deste mês.'); acao = null; }
         return h('div','grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2',
           h('div','min-w-0', h('div','truncate text-[0.82rem] font-medium',{title:i.desc},i.desc), h('div','text-[0.68rem] text-dim', i.dia?`dia ${i.dia} · `:'', h('span','num',brl(i.v)))),
           meio, acao || h('span',''));
       })) : h('div','py-8 text-center text-sm text-dim','Nenhuma conta planejada neste mês.'),
       h('div','flex justify-end mt-4', h('button','btn',{type:'button',onclick:closeModal},'Fechar'))
+    ];
+  });
+}
+
+/* ── Cartão de crédito: compras da fatura fora do plano entram no Saldo livre ──
+   Só conta o que veio de uma fatura importada (origem "cartão") e NÃO está conciliado com uma despesa planejada nem marcado "já está no meu plano".
+   Assim parcelas e assinaturas já cadastradas em Despesas não pesam em dobro. O mês é o da data da compra. Não vale para o escopo Empresa. */
+const PARCELA_RE = /\bparc(ela)?\b|\b\d{1,2}\s*\/\s*\d{1,2}\b/i;
+function cartaoMes(m){
+  const E = state.extrato, ls = linhasDoMes(m).filter(l=>l.origem==='cartao');
+  const compras = ls.filter(l=>l.valor<0 && gastoDe(l)>0);
+  const noPlano = compras.filter(l=>E.conciliacoes[l.id] || l.noPlano), avulsas = compras.filter(l=>!E.conciliacoes[l.id] && !l.noPlano);
+  return { m, ls, compras, noPlano, avulsas, aConferir: avulsas.filter(l=>PARCELA_RE.test(l.desc)),
+    total: round2(sum(avulsas, gastoDe)), totalFatura: round2(sum(compras, gastoDe)), totalPlano: round2(sum(noPlano, gastoDe)) };
+}
+function cartaoSaldo(S, CX){
+  if(!CX || !(CX.total>0)) return S;
+  const comprometido = round2(S.comprometido + CX.total), p = S.receita ? comprometido/S.receita : null;
+  return Object.assign({}, S, { comprometido, saldo: round2(S.receita - comprometido), p, st: status(S.receita, p) });
+}
+function cartaoFrase(S, CX){
+  const n = CX.avulsas.length;
+  return [`Receita ${brl(S.receita)} − ${brl(S.comprometido)} planejado − ${brl(CX.total)} no cartão (${n} compra${n===1?'':'s'} fora do plano)`,
+    h('button','underline underline-offset-2 hover:text-fg ml-1',{type:'button',onclick:()=>modalCartao(S.m)},'ver')];
+}
+const btnCartao = () => h('button','btn',{type:'button',onclick:()=>modalCartao(month),title:'Compras de cartão que ainda não estão no seu plano'}, ic('credit-card','w-4 h-4'),'Cartão');
+const paletaCartao = add => add('Ações','Compras avulsas do cartão no mês','cartao fatura avulso saldo livre',()=>{ irPara('extrato'); modalCartao(month); });
+function modalCartao(m){
+  const E = state.extrato;
+  modalVivo(`Cartão em ${fmtMesLongo(m)}`,'max-w-3xl',redraw=>{
+    const C = cartaoMes(m), S = summary(m);
+    const linha = (l, acao, nota) => h('div','grid grid-cols-[3rem_minmax(0,1fr)_6rem_auto] items-center gap-2 px-3 py-1.5 text-[0.8rem]',
+      h('span','num text-dim',dataBR(l.d).slice(0,5)),
+      h('span','truncate min-w-0',{title:l.desc}, l.desc, nota ? h('span','ml-2 text-[0.66rem] text-amber',nota) : null),
+      h('span','num text-right font-medium', brl(gastoDe(l))), acao || h('span',''));
+    const marcar = (l, on) => { if(on) l.noPlano = true; else delete l.noPlano; save(); render(); redraw(); };
+    const lista = C.avulsas.slice().sort((a,b)=>a.valor-b.valor).slice(0,150);
+    return [
+      h('p','text-sm text-mut mb-3','As compras da fatura que ainda não estão no seu plano reduzem o Saldo livre do mês. Parcelas e contas que você já cadastrou em Despesas não devem contar de novo: concilie-as ou marque como "já está no meu plano". O mês é o da data da compra.'),
+      C.ls.length ? [
+        h('div','grid grid-cols-3 divide-x divide-hair rounded-xl border border-hair overflow-hidden',
+          statCell('Compras na fatura', brl(C.totalFatura), `${C.compras.length} lançamento(s)`),
+          statCell('Já estão no plano', brl(C.totalPlano), `${C.noPlano.length} lançamento(s)`),
+          statCell('Fora do plano (reduz o saldo)', brl(C.total), `${C.avulsas.length} lançamento(s)`, C.total>0?'text-coral':'text-mint')),
+        h('div','mt-2 text-[0.74rem] text-mut', `Saldo livre planejado ${brl(S.saldo)} → após o cartão ${brl(round2(S.saldo - C.total))}.`),
+        C.aConferir.length ? h('p','mt-2 text-[0.78rem] text-amber leading-snug',`${C.aConferir.length} compra(s) parecem parcela. Se já estão em Despesas, marque "já está no plano" para não contar em dobro.`) : null,
+        lista.length ? h('div','mt-3 max-h-[36vh] overflow-y-auto scroll-thin divide-y divide-hair rounded-xl border border-hair', lista.map(l=>
+          linha(l, h('button','btn !h-7 !text-[0.72rem]',{type:'button',onclick:()=>marcar(l,true)},'Já está no plano'), PARCELA_RE.test(l.desc) ? 'parece parcela' : ''))) : h('p','mt-3 text-sm text-mint','Nada fora do plano neste mês.'),
+        C.noPlano.length ? h('details','mt-3', h('summary','text-[0.78rem] text-mut cursor-pointer',`Já no plano (${C.noPlano.length})`),
+          h('div','mt-2 max-h-[24vh] overflow-y-auto scroll-thin divide-y divide-hair rounded-xl border border-hair', C.noPlano.map(l=>
+            linha(l, E.conciliacoes[l.id] ? h('span','text-[0.7rem] text-mint','conciliada') : h('button','btn !h-7 !text-[0.72rem]',{type:'button',onclick:()=>marcar(l,false)},'Desfazer'))))) : null
+      ] : h('div','py-6 text-center text-sm text-dim leading-snug','Nenhuma fatura de cartão importada para este mês. Em Gastos, importe a fatura e escolha "Fatura de cartão". Já importou antes? Importe o mesmo arquivo de novo: os lançamentos que o app já tem só são marcados como cartão, sem duplicar.'),
+      h('div','flex flex-wrap justify-end gap-2 mt-4',
+        h('button','btn',{type:'button',onclick:()=>{ closeModal(); modalConciliar(m); }}, ic('link-2','w-4 h-4'),'Conciliar com minhas contas'),
+        h('button','btn btn-primary',{type:'button',onclick:closeModal},'Fechar'))
     ];
   });
 }
@@ -3182,7 +3311,7 @@ function modalColarPdf(){
         const r = parseTextoPdf(ta.value, +ano.value || new Date().getFullYear(), tipo.value==='fatura');
         if(!r.linhas.length){ toast('Não achei linhas com data e valor nesse texto.'); return; }
         r.aviso = `Leitura de texto: confira as linhas. ${r.ign} linha(s) sem data ou valor foram ignoradas. Se aparecer "pagamento da fatura" junto com as compras do cartão, marque-o como (ignorar) depois para não contar em dobro.`;
-        closeModal(); modalImportar('Texto de PDF', r);
+        r.origem = tipo.value==='fatura' ? 'cartao' : 'conta'; closeModal(); modalImportar('Texto de PDF', r);
       }}, ic('arrow-right','w-4 h-4'),'Ler texto')));
 }
 function viewExtrato(){
@@ -3259,6 +3388,7 @@ function viewExtrato(){
     h('div','flex flex-wrap items-center gap-2', fileIn, vazio ? null : modoSel,
       vazio ? null : [
         h('button','btn',{type:'button',onclick:modalRegras,title:'Revisar as regras de categorização aprendidas'}, ic('list-checks','w-4 h-4'),'Regras'),
+        btnCartao(),
         h('button','btn',{type:'button',onclick:()=>modalConciliar(month),title:'Casar contas planejadas com lançamentos do extrato'}, ic('link-2','w-4 h-4'),'Conciliar'),
         h('button','btn',{type:'button',onclick:modalRecorrencias,title:'Cobranças que se repetem todo mês'}, ic('repeat','w-4 h-4'),'Recorrências'),
         h('button','btn',{type:'button',onclick:()=>modalFechamento(month),title:'Planejado × real e limites por categoria'}, ic(state.fechamentos[miStr(month)]?'circle-check':'calendar-check','w-4 h-4'),'Fechar mês')],
@@ -4061,6 +4191,7 @@ function comandos(){
   add('Ações','Lembretes de vencimento','contas vencer atrasadas aviso',()=>modalLembretes());
   add('Ações','Fechar o mês (planejado × real)','fechamento revisar limites',()=>{ irPara('extrato'); modalFechamento(month); });
   add('Ações','Conciliar contas com o extrato','conciliacao casar pagar',()=>{ irPara('extrato'); modalConciliar(month); });
+  paletaCartao(add);
   add('Ações','Regras de categorização do extrato','categorias aprendidas',()=>{ irPara('extrato'); modalRegras(); });
   add('Ações','Recorrências detectadas no extrato','assinaturas repetidas',()=>{ irPara('extrato'); modalRecorrencias(); });
   add('Ações','Exportar backup (.json)','salvar dados copia',()=>exportJson());
