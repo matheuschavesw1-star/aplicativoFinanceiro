@@ -461,7 +461,7 @@ function migrar(s){
   const R = g(s,'reserva',{}); g(R,'saldo',0); g(R,'metaMeses',6); g(R,'custoRef',0); g(R,'aporte',0); g(R,'rend',0.8); g(R,'cobreEmpresa',false); if(!Array.isArray(R.historico)){ R.historico = []; mudou = true; }
   const AG = g(s,'agenda',{}); g(AG,'saldoInicial',{}); g(AG,'compras',false); g(s.params,'impostoDia',20);
   const E = g(s,'extrato',{}); if(!Array.isArray(E.linhas)){ E.linhas = []; mudou = true; } if(!Array.isArray(E.arquivos)){ E.arquivos = []; mudou = true; } g(E,'regras',{});
-  g(E,'conciliacoes',{}); g(E,'vinculos',{}); if(!Array.isArray(E.recorrenciasIgnoradas)){ E.recorrenciasIgnoradas = []; mudou = true; }   // vínculos extrato × despesa; recorrências descartadas
+  g(E,'conciliacoes',{}); g(E,'vinculos',{}); if(!Array.isArray(E.divIgnoradas)){ E.divIgnoradas = []; mudou = true; } if(!Array.isArray(E.recorrenciasIgnoradas)){ E.recorrenciasIgnoradas = []; mudou = true; }   // vínculos extrato × despesa; recorrências descartadas
   if(!Array.isArray(s.dividas)){ s.dividas = []; mudou = true; }
   g(s,'fechamentos',{}); g(s,'limites',{});                                                                              // meses revisados; limite mensal por categoria
   return mudou;
@@ -2346,7 +2346,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-06 a · Cartão no Saldo livre, vínculos aprendidos e IA na conciliação';
+const APP_VERSAO = '2026-12-06 b · Pagamentos de dívidas encontrados no extrato';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
@@ -2855,7 +2855,7 @@ function itensDoMes(m){
 function sugerirConciliacoes(m){
   const E = state.extrato, usadas = new Set(Object.keys(E.conciliacoes)), vinc = E.vinculos || {};
   const itens = itensDoMes(m).filter(i=>!ehPago(i.id,m));
-  const cands = linhasDoMes(m).filter(l=>l.valor<0 && !usadas.has(l.id));   // estornos e entradas (valor positivo) nunca viram pagamento
+  const lDiv = linhasDeDivida(), cands = linhasDoMes(m).filter(l=>l.valor<0 && !usadas.has(l.id) && !lDiv.has(l.id));   // estornos e entradas (valor positivo) nunca viram pagamento
   const pares = [];
   for(const i of itens) for(const l of cands){
     const dif = round2(Math.abs(l.valor) - i.v), rel = i.v ? Math.abs(dif)/i.v : 1;
@@ -2901,7 +2901,7 @@ async function iaConciliar(m, itens, sug, iaSug, ia, redraw){
   const E = state.extrato;
   const usadas = new Set([...Object.keys(E.conciliacoes), ...[...sug.values()].map(p=>p.l.id), ...[...iaSug.values()].map(p=>p.l.id)]);
   const pend = itens.filter(i=>!ehPago(i.id,m) && !sug.has(i.id) && !iaSug.has(i.id));
-  const todas = linhasDoMes(m).filter(l=>l.valor<0);
+  const lDiv = linhasDeDivida(), todas = linhasDoMes(m).filter(l=>l.valor<0 && !lDiv.has(l.id));
   ia.rodando = true; let achou = 0, n = 0;
   for(const i of pend){
     n++; ia.prog = `${n}/${pend.length}`; redraw();
@@ -3584,7 +3584,7 @@ function modalDivida(dv){
     if(av>0 && !travado && av>=v) return err.textContent = 'A oferta à vista deve ser menor que o valor que você deve hoje.';
     if((pn>0) !== (pvv>0)) return err.textContent = 'Informe o número de parcelas e o valor da parcela, ou deixe os dois vazios.';
     const o = { titular:fTit.value, esfera:fEsf.value, orgao:fEsf.value ? fOrg.value.trim() : '', credor:fCred.value.trim(), descricao:fDesc.value.trim(), neg:fNeg.value, negDe:fNeg.value==='Nenhuma' ? '' : fNegDe.value, original:fOrig.value===''?0:Math.max(0,Number(fOrig.value)), obs:fObs.value.trim(), avista: av>0 ? round2(av) : 0, avistaAte: av>0 ? fAvAte.value : '', parcN: pn>0 ? pn : 0, parcV: pn>0 ? round2(pvv) : 0 };
-    if(novo){ state.dividas.push({ id:uid(), ...o, base:round2(v), status:'aberta', pagamentos:[], plano:null }); toast('Dívida registrada. Ela fica fora do orçamento até você planejar o pagamento.'); }
+    if(novo){ state.dividas.push({ id:uid(), ...o, base:round2(v), status:'aberta', pagamentos:[], plano:null, criada:isoHoje() }); toast('Dívida registrada. Ela fica fora do orçamento até você planejar o pagamento.'); }
     else { Object.assign(dv, o); if(!travado) dv.base = round2(I.avulso + v); if(dv.plano) state.despesas.forEach(d=>{ if(d.id===dv.plano.despesaId){ d.descricao = 'Dívida · '+dv.credor; Object.assign(d, divCatDe(dv)); } }); toast('Dívida atualizada.'); }
     save(); closeModal(); render();
   };
@@ -3813,6 +3813,109 @@ function modalEconomize(){
   });
 }
 
+/* ── Pagamentos de dívidas que aparecem no extrato ──
+   Procura saídas do extrato (Pix, boleto, transferência) que parecem pagamento de uma dívida em aberto e SEM plano (as parcelas de um acordo
+   já são conciliadas em Gastos › Conciliar). Pelo nome do credor (ou do órgão do catálogo), por um vínculo que você já confirmou, ou por um valor
+   igual à oferta cadastrada. Nada é registrado sozinho: você confirma; o pagamento entra como "avulso" (sem criar despesa) e dá para desfazer. */
+const linhasDeDivida = () => { const s = new Set(); for(const dv of state.dividas) for(const p of (dv.pagamentos||[])) if(p.linhaId) s.add(p.linhaId); return s; };
+const DIV_STOP = new Set(['banco','loja','lojas','financeira','cartao','cartoes','credito','servicos','empresa','comercio','ltda','eireli','cia','grupo','pagamento','pagamentos','conta','divida','das','dos','del','que','com','sem']);
+const DIV_RUIDO = /^(pix|enviado|enviada|recebido|recebida|transferencia|transf|pagamento|pagto|pgto|boleto|compra|debito|credito|ted|doc|via|para|ref)/;
+function divNomeCombina(dv, desc){
+  const g1 = divOrgaoDe(dv.credor), g2 = divOrgaoDe(desc);
+  if(g1 && g2 && g1.n===g2.n) return true;
+  const pc = [...palavrasDe(dv.credor)].filter(w=>!DIV_STOP.has(w)), pd = [...palavrasDe(desc)].filter(w=>!DIV_RUIDO.test(w));
+  return pc.some(w=>pd.some(x=>x.startsWith(w)||w.startsWith(x)));
+}
+const divDiasEntre = (a,b) => Math.abs((Date.parse(a+'T12:00:00') - Date.parse(b+'T12:00:00'))/864e5);
+const divPixLike = l => infoL(l).tipo==='pix' || /boleto|\bted\b|\bdoc\b|transfer/.test(normTxt(l.desc));
+let pagDivDias = 60;
+function divSugerePagamentos(dias){
+  const E = state.extrato, d0 = new Date(isoHoje()+'T12:00:00'); d0.setDate(d0.getDate()-dias);
+  const lim = `${d0.getFullYear()}-${String(d0.getMonth()+1).padStart(2,'0')}-${String(d0.getDate()).padStart(2,'0')}`;
+  const ign = new Set(E.divIgnoradas||[]), ligadas = linhasDeDivida();
+  const abertas = state.dividas.filter(dv=>{ const I = divInfo(dv); return (I.st==='aberta' || I.st==='negociando') && I.falta>0.005; });
+  const ls = E.linhas.filter(l=>l.valor<0 && l.cat!==CAT_IGNORAR && l.origem!=='cartao' && l.d>=lim && !ligadas.has(l.id) && !E.conciliacoes[l.id] && !ign.has(l.id));
+  const sug = [], sobra = [];
+  for(const l of ls){
+    const v = round2(Math.abs(l.valor)), ch = chaveDesc(l.desc); let best = null;
+    for(const dv of abertas){
+      if(dv.criada && l.d < dv.criada) continue;
+      const I = divInfo(dv), aprend = !!ch && E.vinculos[ch]===dv.id, nome = aprend || divNomeCombina(dv, l.desc);
+      const ofer = (num(dv.avista)>0 && Math.abs(v-num(dv.avista))<0.01) || (num(dv.parcV)>0 && Math.abs(v-num(dv.parcV))<0.01);
+      if(!nome && !ofer) continue;
+      if(v > I.falta + 0.01) continue;   // pagamento maior que o saldo: não é desta dívida (ou o saldo está desatualizado)
+      const score = (aprend?100:0) + (nome?40:0) + (ofer?30:0);
+      if(!best || score>best.score) best = { dv, nivel:(aprend || (nome && ofer)) ? 'alta' : 'média', score, aprend, nome, ofer };
+    }
+    if(best){
+      const dupP = best.dv.pagamentos.find(p=>!p.linhaId && Math.abs(num(p.valor)-v)<0.01 && divDiasEntre(p.data, l.d)<=3) || null;
+      sug.push({ l, v, dv:best.dv, nivel:best.nivel, aprend:best.aprend, ofer:best.ofer, dupP });
+    } else if(abertas.length && divPixLike(l)) sobra.push(l);
+  }
+  const ord = (a,b)=>a.l.d<b.l.d?1:a.l.d>b.l.d?-1:0;
+  return { sug: sug.sort(ord), sobra: sobra.sort((a,b)=>a.d<b.d?1:a.d>b.d?-1:0), abertas, lim };
+}
+function divRegistraDoExtrato(dv, l, dupP, redraw){
+  const E = state.extrato, snap = divSnap(), vin0 = JSON.stringify(E.vinculos), v = round2(Math.abs(l.valor));
+  if(dupP) dupP.linhaId = l.id;
+  else dv.pagamentos.push({ id:uid(), data:l.d, valor:v, tipo:'avulso', nota:'Pago pelo extrato: '+String(l.desc).slice(0,60), linhaId:l.id });
+  const ch = chaveDesc(l.desc); if(ch) E.vinculos[ch] = dv.id;
+  save(); render();
+  const quit = divInfo(dv).st==='quitada';
+  toast(dupP ? 'Vinculado ao pagamento que você já tinha registrado.' : `${brl(v)} registrados em ${dv.credor}${quit ? '. A dívida ficou quitada no app.' : '.'}`, 'Desfazer', ()=>{
+    Object.assign(state, JSON.parse(snap)); state.extrato.vinculos = JSON.parse(vin0); save(); render(); if(redraw) try{ redraw(); }catch(e){} });
+  if(redraw) redraw();
+}
+function modalPagDiv(){
+  modalVivo('Pagamentos de dívidas no extrato','max-w-3xl',redraw=>{
+    const E = state.extrato, R = divSugerePagamentos(pagDivDias), nIgn = (E.divIgnoradas||[]).length;
+    const selD = h('select','fld !h-8 !w-auto',{'aria-label':'Período'}, [30,60,90,180].map(n=>h('option',{value:String(n)},`últimos ${n} dias`)));
+    selD.value = String(pagDivDias); selD.addEventListener('change',()=>{ pagDivDias = +selD.value; redraw(); });
+    const cols = 'grid grid-cols-[3rem_minmax(0,1fr)_5.5rem_minmax(0,9.5rem)_auto] items-center gap-2 px-3 py-2';
+    const motivo = s => s.aprend ? 'vínculo aprendido' : s.ofer ? (s.dv && divNomeCombina(s.dv, s.l.desc) ? 'nome e valor da oferta' : 'valor igual à oferta') : 'nome parecido';
+    const linhaSug = s => h('div',cols,
+      h('span','num text-[0.78rem] text-dim',dataBR(s.l.d).slice(0,5)),
+      h('div','min-w-0 text-[0.8rem]', h('div','truncate',{title:s.l.desc},rotuloLanc(s.l)),
+        s.dupP ? h('div','text-[0.68rem] text-amber',`Parece o pagamento de ${brl(num(s.dupP.valor))} em ${dataBR(s.dupP.data).slice(0,5)} que você já registrou.`) : null),
+      h('span','num text-right font-medium text-[0.8rem]',brl(s.v)),
+      h('div','min-w-0', h('div','truncate text-[0.8rem] font-medium',{title:s.dv.credor},'→ '+s.dv.credor),
+        h('div','text-[0.66rem] '+(s.nivel==='alta'?'text-mint':'text-amber'),`confiança ${s.nivel} · ${motivo(s)}`)),
+      h('div','flex gap-1',
+        s.dupP ? [h('button','btn btn-primary !h-8 !text-[0.72rem]',{type:'button',title:'É o mesmo pagamento: só liga ao extrato, sem somar de novo',onclick:()=>divRegistraDoExtrato(s.dv, s.l, s.dupP, redraw)},'É este'),
+                  h('button','btn !h-8 !text-[0.72rem]',{type:'button',title:'É outro pagamento: registra mais um',onclick:()=>divRegistraDoExtrato(s.dv, s.l, null, redraw)},'Outro')]
+                : h('button','btn btn-primary !h-8 !text-[0.74rem]',{type:'button',onclick:()=>divRegistraDoExtrato(s.dv, s.l, null, redraw)},'Confirmar'),
+        h('button','ibtn',{type:'button',title:'Não é pagamento de dívida','aria-label':'Ignorar',onclick:()=>{ E.divIgnoradas.push(s.l.id); save(); redraw(); }}, ic('x','w-4 h-4'))));
+    const linhaSobra = l => {
+      const sel = h('select','fld !h-8 !text-[0.76rem]',{'aria-label':'Vincular a uma dívida'}, h('option',{value:''},'Vincular a…'), R.abertas.map(dv=>h('option',{value:dv.id},dv.credor)));
+      return h('div',cols,
+        h('span','num text-[0.78rem] text-dim',dataBR(l.d).slice(0,5)), h('div','truncate text-[0.8rem] min-w-0',{title:l.desc},rotuloLanc(l)),
+        h('span','num text-right font-medium text-[0.8rem]',brl(Math.abs(l.valor))), sel,
+        h('button','btn !h-8 !text-[0.74rem]',{type:'button',onclick:()=>{
+          const dv = R.abertas.find(x=>x.id===sel.value); if(!dv){ toast('Escolha a dívida.'); return; }
+          if(Math.abs(l.valor) > divInfo(dv).falta + 0.01){ toast('Esse valor é maior que o que falta nessa dívida. Ajuste o saldo da dívida antes.'); return; }
+          divRegistraDoExtrato(dv, l, null, redraw); }},'Registrar'));
+    };
+    return [
+      h('p','text-sm text-mut mb-3','O app procura no extrato importado saídas que parecem pagamento de uma dívida em aberto (pelo nome do credor, por um vínculo que você já confirmou ou por valor igual à oferta cadastrada). Nada é registrado sozinho: você confirma, o pagamento entra como avulso, sem criar despesa, e dá para desfazer.'),
+      h('div','flex items-center gap-2 mb-3 flex-wrap text-[0.78rem] text-mut','Período:', selD,
+        nIgn ? h('button','underline underline-offset-2 hover:text-fg text-[0.72rem]',{type:'button',onclick:()=>{ const bk = E.divIgnoradas.slice(); E.divIgnoradas = []; save(); redraw(); toast('Ignoradas restauradas.','Desfazer',()=>{ E.divIgnoradas = bk; save(); redraw(); }); }},`Restaurar ${nIgn} ignorada${nIgn===1?'':'s'}`) : null),
+      !R.abertas.length ? h('div','py-6 text-center text-sm text-dim leading-snug','Nenhuma dívida em aberto sem plano. As parcelas de um acordo viram despesa e são conciliadas em Gastos › Conciliar.')
+      : !E.linhas.length ? h('div','py-6 text-center text-sm text-dim','Importe o extrato em Gastos para o app procurar pagamentos.')
+      : [
+        R.sug.length ? h('div','max-h-[40vh] overflow-y-auto scroll-thin divide-y divide-hair rounded-xl border border-hair', R.sug.map(linhaSug))
+                     : h('p','text-sm text-mint','Nenhum pagamento de dívida encontrado neste período.'),
+        R.sobra.length ? h('details','mt-3', h('summary','text-[0.78rem] text-mut cursor-pointer',`Outras transferências e boletos do período (${Math.min(R.sobra.length,40)}): vincular a uma dívida`),
+          h('div','mt-2 max-h-[28vh] overflow-y-auto scroll-thin divide-y divide-hair rounded-xl border border-hair', R.sobra.slice(0,40).map(linhaSobra))) : null
+      ],
+      h('p','mt-3 text-[0.7rem] text-dim leading-snug','Registrar aqui só atualiza o saldo da dívida no app: não retira a negativação nem prova a quitação. Guarde o comprovante e peça a confirmação de quitação ao credor.'),
+      h('div','flex justify-end mt-4', h('button','btn btn-primary',{type:'button',onclick:closeModal},'Fechar'))
+    ];
+  });
+}
+const btnPagDiv = () => { const n = divSugerePagamentos(pagDivDias).sug.length;
+  return h('button','btn',{type:'button',onclick:modalPagDiv,title:'Pagamentos de dívidas que aparecem no extrato importado'}, ic('link-2','w-4 h-4'),'Pagamentos no extrato', n ? h('span','ml-1 rounded-full bg-fg/15 px-1.5 text-[0.68rem] font-semibold',String(n)) : null); };
+const paletaPagDiv = add => add('Ações','Pagamentos de dívidas no extrato','divida pagamento pix extrato credor',()=>{ irPara('dividas'); modalPagDiv(); });
+
 function divGauge(R){
   const T = TONE[R.tom], SIZE = 232, c = SIZE/2, r = 88, sw = 14, C = 2*Math.PI*r, L = C*0.75, p = R.score/100;
   const gid = 'dg'+Math.random().toString(36).slice(2,6), rot = `rotate(135 ${c} ${c})`;
@@ -3880,6 +3983,7 @@ function viewDividas(){
     h('div','max-w-[70ch]', h('div','flex items-center gap-2 text-lg font-semibold tracking-tight', ic('landmark','w-5 h-5 text-mut'),'Dívidas'),
       h('p','text-sm text-mut mt-1','Dívidas que você já tem (Serasa, SPC, cobranças antigas). Ficam fora do orçamento até você escolher parcelar: aí as parcelas entram em Despesas.')),
     h('div','flex items-center gap-2 flex-wrap',
+      btnPagDiv(),
       h('button','btn',{type:'button',onclick:modalEconomize,title:'Usar o que você já guardou para quitar dívidas'}, ic('piggy-bank','w-4 h-4'),'Economize × Dívidas'),
       h('button','btn btn-primary',{type:'button',onclick:()=>modalDivida(null)}, ic('plus','w-4 h-4'),'Nova dívida')));
   const kpi = (lbl, val, sub, cls='') => h('div','min-w-0', h('div','eyebrow !text-[0.62rem]',lbl), h('div',`num text-[1.15rem] font-semibold mt-1 truncate ${cls}`,val), h('div','text-[0.68rem] text-dim truncate',sub));
@@ -4192,6 +4296,7 @@ function comandos(){
   add('Ações','Fechar o mês (planejado × real)','fechamento revisar limites',()=>{ irPara('extrato'); modalFechamento(month); });
   add('Ações','Conciliar contas com o extrato','conciliacao casar pagar',()=>{ irPara('extrato'); modalConciliar(month); });
   paletaCartao(add);
+  paletaPagDiv(add);
   add('Ações','Regras de categorização do extrato','categorias aprendidas',()=>{ irPara('extrato'); modalRegras(); });
   add('Ações','Recorrências detectadas no extrato','assinaturas repetidas',()=>{ irPara('extrato'); modalRecorrencias(); });
   add('Ações','Exportar backup (.json)','salvar dados copia',()=>exportJson());
