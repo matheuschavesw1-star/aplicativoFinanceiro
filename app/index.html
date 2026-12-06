@@ -458,7 +458,7 @@ function migrar(s){
   }
   const g = (o,k,v) => { if(o[k]==null || typeof o[k]!==typeof v){ o[k] = v; mudou = true; } return o[k]; };   // garante a forma dos campos novos (também em backups importados)
   if(!Array.isArray(s.compras)){ s.compras = []; mudou = true; }
-  const R = g(s,'reserva',{}); g(R,'saldo',0); g(R,'metaMeses',6); g(R,'custoRef',0); g(R,'aporte',0); if(!Array.isArray(R.historico)){ R.historico = []; mudou = true; }
+  const R = g(s,'reserva',{}); g(R,'saldo',0); g(R,'metaMeses',6); g(R,'custoRef',0); g(R,'aporte',0); g(R,'rend',0.8); g(R,'cobreEmpresa',false); if(!Array.isArray(R.historico)){ R.historico = []; mudou = true; }
   const AG = g(s,'agenda',{}); g(AG,'saldoInicial',{}); g(AG,'compras',false); g(s.params,'impostoDia',20);
   const E = g(s,'extrato',{}); if(!Array.isArray(E.linhas)){ E.linhas = []; mudou = true; } if(!Array.isArray(E.arquivos)){ E.arquivos = []; mudou = true; } g(E,'regras',{});
   g(E,'conciliacoes',{}); if(!Array.isArray(E.recorrenciasIgnoradas)){ E.recorrenciasIgnoradas = []; mudou = true; }   // vínculos extrato × despesa; recorrências descartadas
@@ -2345,7 +2345,7 @@ function viewConfig(){
             }}, ic('rotate-ccw','w-4 h-4'),'Restaurar dados iniciais')),
           h('p','text-[0.7rem] text-dim mt-4',`Interface Vidro · versão ${APP_VERSAO}`)))));
 }
-const APP_VERSAO = '2026-12-05 m · Seletor de mês/ano, esfera do tributo nas dívidas';
+const APP_VERSAO = '2026-12-05 n · Economize × Dívidas (quitar com a reserva acima do piso)';
 function exportJson(){
   const blob = new Blob([JSON.stringify(estadoParaArquivo(),null,2)],{type:'application/json'});
   const a = h('a',{href:URL.createObjectURL(blob),download:`controle-financeiro-${new Date().toISOString().slice(0,10)}.json`});
@@ -2461,10 +2461,10 @@ function viewReserva(){
   const acumulado = (()=>{
     const H = R.historico;
     if(H.length<2) return h('p','text-[0.72rem] text-dim mt-3','Atualize o saldo de novo em outra data para ver quanto você acumulou e o aporte médio por mês.');
-    const p = H[0], u = H[H.length-1], dif = round2(u.v - p.v), meses = Math.max(1, mi(u.d.slice(0,7)) - mi(p.d.slice(0,7))), aporte = round2(dif/meses);
+    const p = H[0], u = H[H.length-1], saq = round2(sum(H.slice(1), x=>num(x.saque))), dif = round2(u.v - p.v + saq), meses = Math.max(1, mi(u.d.slice(0,7)) - mi(p.d.slice(0,7))), aporte = round2(dif/meses);
     const cel = (rot, val, sub, tom) => h('div','min-w-0', h('div','eyebrow !text-[0.62rem]',rot), h('div',`num text-[1.05rem] font-semibold ${tom||''}`, h('span','pv',val)), h('div','text-[0.66rem] text-dim',sub));
     return h('div','grid grid-cols-3 gap-3 mt-4 pt-3 border-t border-hair',
-      cel('Acumulado', (dif>=0?'+ ':'− ')+brl(Math.abs(dif)), 'desde '+dataBR(p.d), dif>=0?'text-mint':'text-coral'),
+      cel('Acumulado', (dif>=0?'+ ':'− ')+brl(Math.abs(dif)), 'desde '+dataBR(p.d)+(saq>0?' · conta o que foi usado em dívidas':''), dif>=0?'text-mint':'text-coral'),
       cel('Aporte médio', (aporte>=0?'+ ':'− ')+brl(Math.abs(aporte)), `por mês · ${meses} ${meses===1?'mês':'meses'}`),
       cel('Saldo inicial', brl(p.v), dataBR(p.d)));
   })();
@@ -2482,7 +2482,7 @@ function viewReserva(){
         sec('history','Histórico do saldo', grafico,
           R.historico.length ? h('div','mt-3 divide-y divide-hair max-h-56 overflow-y-auto scroll-thin', R.historico.slice().reverse().map(p=>
             h('div','flex items-center justify-between gap-2 py-1.5 text-sm',
-              h('span','text-mut num',p.d.split('-').reverse().join('/')), h('span','num font-medium',brl(p.v)),
+              h('span','text-mut num',p.d.split('-').reverse().join('/')), h('span','num font-medium',brl(p.v), p.saque>0 ? h('span','text-[0.68rem] text-dim ml-2 font-normal','usou '+brl(p.saque)+' em dívidas') : null),
               h('button','ibtn hover:!text-coral',{type:'button',title:'Remover este registro','aria-label':'Remover registro',onclick:()=>{
                 R.historico = R.historico.filter(x=>x.id!==p.id); const u = R.historico[R.historico.length-1]; R.saldo = u ? u.v : 0; save(); render();
               }}, ic('trash-2','w-4 h-4')))))
@@ -3441,13 +3441,19 @@ function modalDivida(dv){
   const fOrig = divInp('number', dv&&dv.original?dv.original:'', {step:'0.01', inputmode:'decimal', placeholder:'opcional'});
   const fVal = divInp('number', dv ? (I.falta||'') : '', {step:'0.01', inputmode:'decimal', placeholder:'0,00', disabled:travado});
   const fObs = divInp('text', dv?dv.obs:'', {placeholder:'opcional'});
+  const fAv = divInp('number', dv&&dv.avista?dv.avista:'', {step:'0.01', inputmode:'decimal', placeholder:'opcional'}), fAvAte = divInp('date', dv?dv.avistaAte:'');
+  const fPN = divInp('number', dv&&dv.parcN?dv.parcN:'', {min:'1', max:'120', step:'1', placeholder:'ex.: 4'}), fPV = divInp('number', dv&&dv.parcV?dv.parcV:'', {step:'0.01', inputmode:'decimal', placeholder:'opcional'});
   const err = h('p','text-sm text-coral min-h-[1.25rem]',{role:'alert'});
   const salvar = e => {
     e.preventDefault(); err.textContent = '';
     if(!fCred.value.trim()) return err.textContent = 'Informe o credor.';
     const v = Number(fVal.value);
     if(!travado && !(v>0)) return err.textContent = 'Informe quanto você deve hoje.';
-    const o = { titular:fTit.value, esfera:fEsf.value, orgao:fEsf.value ? fOrg.value.trim() : '', credor:fCred.value.trim(), descricao:fDesc.value.trim(), neg:fNeg.value, negDe:fNeg.value==='Nenhuma' ? '' : fNegDe.value, original:fOrig.value===''?0:Math.max(0,Number(fOrig.value)), obs:fObs.value.trim() };
+    const av = fAv.value==='' ? 0 : Number(fAv.value), pn = fPN.value==='' ? 0 : Math.round(Number(fPN.value)), pvv = fPV.value==='' ? 0 : Number(fPV.value);
+    if(!(av>=0) || !(pn>=0) || !(pvv>=0)) return err.textContent = 'Os valores da oferta não podem ser negativos.';
+    if(av>0 && !travado && av>=v) return err.textContent = 'A oferta à vista deve ser menor que o valor que você deve hoje.';
+    if((pn>0) !== (pvv>0)) return err.textContent = 'Informe o número de parcelas e o valor da parcela, ou deixe os dois vazios.';
+    const o = { titular:fTit.value, esfera:fEsf.value, orgao:fEsf.value ? fOrg.value.trim() : '', credor:fCred.value.trim(), descricao:fDesc.value.trim(), neg:fNeg.value, negDe:fNeg.value==='Nenhuma' ? '' : fNegDe.value, original:fOrig.value===''?0:Math.max(0,Number(fOrig.value)), obs:fObs.value.trim(), avista: av>0 ? round2(av) : 0, avistaAte: av>0 ? fAvAte.value : '', parcN: pn>0 ? pn : 0, parcV: pn>0 ? round2(pvv) : 0 };
     if(novo){ state.dividas.push({ id:uid(), ...o, base:round2(v), status:'aberta', pagamentos:[], plano:null }); toast('Dívida registrada. Ela fica fora do orçamento até você planejar o pagamento.'); }
     else { Object.assign(dv, o); if(!travado) dv.base = round2(I.avulso + v); if(dv.plano) state.despesas.forEach(d=>{ if(d.id===dv.plano.despesaId){ d.descricao = 'Dívida · '+dv.credor; Object.assign(d, divCatDe(dv)); } }); toast('Dívida atualizada.'); }
     save(); closeModal(); render();
@@ -3459,6 +3465,8 @@ function modalDivida(dv){
         divCampo('Negativada em', fNeg), divCampo('Desde (mês)', fNegDe, 'Opcional. Ajuda a lembrar dos 5 anos.'),
         divCampo('Valor original (R$)', fOrig, 'Opcional.'),
         divCampo(novo ? 'Quanto você deve hoje (R$)' : 'Quanto falta pagar (R$)', fVal, travado ? 'Com plano ou quitada, o valor muda pelo plano de pagamento.' : 'Com juros e multa, como o credor informou.')),
+      h('div','rounded-xl ring-1 ring-fg/10 bg-fg/[0.03] p-3', h('div','text-xs font-medium text-mut mb-2 flex items-center gap-1.5', ic('piggy-bank','w-3.5 h-3.5'),'Ofertas do credor (opcional): o Economize × Dívidas usa para comparar'),
+        h('div','grid grid-cols-2 sm:grid-cols-4 gap-3', divCampo('À vista (R$)', fAv), divCampo('Válida até', fAvAte), divCampo('Parcelado em', fPN, 'parcelas'), divCampo('Valor da parcela (R$)', fPV))),
       esfDica, divCampo('Observação', fObs), err,
       h('div','flex gap-2 justify-end pt-1', h('button','btn',{type:'button',onclick:closeModal},'Cancelar'), h('button','btn btn-primary',{type:'submit'}, novo?'Registrar dívida':'Salvar'))));
 }
@@ -3520,6 +3528,161 @@ function modalPlanejar(dv){
   calcPrev();
 }
 
+/* ═════════════ Economize × Dívidas ═════════════
+   Usa o que você já guardou (reserva acima do piso) para quitar dívidas. Tudo é calculado aqui pelo app, sem IA e sem internet.
+   Nada é aplicado sem revisão, e há "Desfazer" que volta a dívida e a reserva juntas. O app não dá orientação contábil nem garante resultado com credor. */
+const econOfertaValida = dv => num(dv.avista)>0 && (!dv.avistaAte || dv.avistaAte >= isoHoje());
+/* taxa mensal embutida: i tal que (valor à vista) = parcela × (1 − (1+i)^−n) / i, com parcelas pagas no fim de cada mês */
+function econTaxaMensal(vista, n, p){
+  if(!(vista>0) || !(n>=1) || !(p>0) || n*p <= vista + 0.005) return null;
+  const f = i => p*(1-Math.pow(1+i,-n))/i - vista;
+  let lo = 1e-9, hi = 10; if(f(hi) > 0) return hi;
+  for(let k=0;k<200;k++){ const mid = (lo+hi)/2; if(f(mid)>0) lo = mid; else hi = mid; }
+  return (lo+hi)/2;
+}
+function econLinha(dv){
+  const I = divInfo(dv), falta = I.falta;
+  const av = econOfertaValida(dv) ? round2(num(dv.avista)) : 0, vencida = num(dv.avista)>0 && !av;
+  const n = Math.round(num(dv.parcN)), pv = round2(num(dv.parcV)), totParc = (n>=1 && pv>0) ? round2(n*pv) : 0;
+  const custo = (av>0 && av<falta) ? av : falta;
+  const base = totParc>0 ? totParc : falta;
+  const economia = Math.max(0, round2(base - custo));
+  return { dv, I, falta, av, vencida, n, pv, totParc, custo, economia, porReal: custo>0 ? economia/custo : 0,
+    taxa: totParc>0 ? econTaxaMensal(custo, n, pv) : null, elegivel: (I.st==='aberta' || I.st==='negociando') && falta>0 };
+}
+function econBase(pisoMeses){
+  const RI = reservaInfo(), piso = round2(RI.custo * pisoMeses);
+  return { RI, piso, disp: Math.max(0, round2(RI.saldo - piso)) };
+}
+const econLinhas = () => state.dividas.map(econLinha).filter(x=>x.elegivel).sort((a,b)=>b.porReal-a.porReal || a.falta-b.falta);
+/* sugestão: só dívidas com economia calculável, na ordem de maior economia por real usado, enquanto couber no excedente */
+function econSugere(L, disp, cob){
+  const s = new Set(); let resto = disp;
+  for(const x of L){
+    if(!(x.economia>0)) continue;
+    if(divTit(x.dv)==='Empresa' && !cob) continue;
+    if(x.custo <= resto + 0.005){ s.add(x.dv.id); resto = round2(resto - x.custo); }
+  }
+  return s;
+}
+const econSnap = () => JSON.stringify({ dividas:state.dividas, despesas:state.despesas, pagos:state.pagos, categorias:state.categorias, reserva:state.reserva });
+function econAplicar(itens){
+  const snap = econSnap(), hoje = isoHoje(), cob = !!state.reserva.cobreEmpresa; let total = 0;
+  for(const x of itens){
+    const dv = x.dv, cruz = divTit(dv)==='Empresa' && !cob;
+    divAvista(dv, x.custo, hoje, false);
+    const p = dv.pagamentos[dv.pagamentos.length-1];
+    p.nota = cruz ? 'Pago com a reserva (pagamento cruzado informado por você)' : 'Pago com a reserva'; p.fonte = 'reserva'; if(cruz) p.cruzado = true;
+    total += x.custo;
+  }
+  total = round2(total);
+  const R = state.reserva; R.saldo = round2(R.saldo - total);
+  const ult = R.historico[R.historico.length-1];
+  if(ult && ult.d===hoje){ ult.v = R.saldo; ult.saque = round2(num(ult.saque) + total); }
+  else R.historico.push({ id:uid(), d:hoje, v:R.saldo, saque:total });
+  R.historico.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
+  save(); closeModal(); render();
+  toast(`${itens.length} ${itens.length===1?'dívida paga':'dívidas pagas'} com ${brl(total)} da reserva.`, 'Desfazer', divDesfaz(snap));
+}
+const econPct = v => (Math.round(v*10)/10).toString().replace('.',',')+'%';
+function modalEconomize(){
+  const RI0 = reservaInfo();
+  let pisoM = RI0.metaMeses, fase = 'montar', cruzOk = false, sel = new Set(), sigRev = '';
+  const assina = () => JSON.stringify([reservaInfo().saldo, pisoM, econLinhas().map(x=>[x.dv.id, x.falta, x.custo])]);
+  const inPiso = h('input','fld num',{type:'number',step:'0.5',min:'0',inputmode:'decimal',value:pisoM,'aria-label':'Meses de despesas que ficam guardados'});
+  const inRend = h('input','fld num',{type:'number',step:'0.05',min:'0',inputmode:'decimal',value:num(state.reserva.rend),'aria-label':'Rendimento mensal da reserva em porcentagem'});
+  const chkEmp = h('input',{type:'checkbox',class:'mr-2 align-middle','aria-label':'A reserva também cobre dívidas da empresa'}); chkEmp.checked = !!state.reserva.cobreEmpresa;
+  const chkCruz = h('input',{type:'checkbox',class:'mr-2 align-middle'});
+  const reinicia = () => { const C = econLinhas(), B = econBase(pisoM); sel = econSugere(C, B.disp, !!state.reserva.cobreEmpresa); };
+  reinicia();
+  let redraw;
+  inPiso.addEventListener('change',()=>{ const v = Number(inPiso.value); pisoM = (isFinite(v) && v>=0) ? v : pisoM; inPiso.value = pisoM; reinicia(); redraw(); });
+  inRend.addEventListener('change',()=>{ const v = Number(inRend.value); if(isFinite(v) && v>=0){ state.reserva.rend = v; save(); } inRend.value = num(state.reserva.rend); redraw(); });
+  chkEmp.addEventListener('change',()=>{ state.reserva.cobreEmpresa = chkEmp.checked; save(); reinicia(); redraw(); });
+  chkCruz.addEventListener('change',()=>{ cruzOk = chkCruz.checked; redraw(); });
+  const veredito = x => {
+    if(x.taxa==null) return null;
+    const t = x.taxa*100, r = num(state.reserva.rend);
+    return t > r
+      ? `O parcelamento embute cerca de ${econPct(t)} ao mês (parcelas no fim de cada mês), acima dos ${econPct(r)} que a reserva rende nas suas premissas. Quitar compensa, desde que a reserva fique no piso.`
+      : `O parcelamento embute cerca de ${econPct(t)} ao mês, não mais que os ${econPct(r)} da reserva nas suas premissas. Parcelar pode sair melhor e preserva a reserva.`;
+  };
+  redraw = modalVivo('Economize × Dívidas', 'max-w-3xl', () => {
+    const B = econBase(pisoM), L = econLinhas(), cob = !!state.reserva.cobreEmpresa;
+    const marcados = L.filter(x=>sel.has(x.dv.id));
+    const usado = round2(sum(marcados, x=>x.custo)), resto = round2(B.disp - usado), econ = round2(sum(marcados, x=>x.economia));
+    const saldoDepois = round2(B.RI.saldo - usado), cobDepois = B.RI.custo>0 ? saldoDepois/B.RI.custo : null;
+    const cruzados = marcados.filter(x=>divTit(x.dv)==='Empresa' && !cob);
+    if(fase==='revisar'){
+      return [
+        h('p','text-sm text-mut mb-3','Confira antes de aplicar. Isto registra o pagamento em cada dívida e baixa o mesmo valor da reserva, numa operação só.'),
+        h('div','rounded-xl ring-1 ring-fg/10 bg-fg/[0.03] divide-y divide-hair',
+          marcados.map(x=>h('div','flex items-center justify-between gap-3 px-3.5 py-2.5 text-[0.84rem]',
+            h('span','min-w-0', h('b','text-fg',x.dv.credor), h('span','text-dim', ` · ${divTit(x.dv)}${x.av>0&&x.av<x.falta?' · oferta à vista':' · pelo saldo'}`)),
+            h('span','num shrink-0', h('span','pv',brl(x.custo)), x.economia>0 ? h('span','text-mint text-[0.72rem] ml-2',['economia ', h('span','pv',brl(x.economia))]) : null)))),
+        h('div','mt-3 grid sm:grid-cols-3 gap-3 text-[0.8rem]',
+          statCell('Sai da reserva', h('span','pv',brl(usado)), null),
+          statCell('Reserva depois', h('span','pv',brl(saldoDepois)), cobDepois!=null ? `cobre ${fmtMeses(cobDepois)} ${fmtMeses(cobDepois)==='1'?'mês':'meses'} de despesas` : ''),
+          statCell('Dívidas quitadas', String(marcados.length), econ>0 ? ['economia estimada ', h('span','pv',brl(econ))] : null)),
+        cruzados.length ? h('label','mt-3 block rounded-xl ring-1 ring-amber/30 bg-amber/10 p-3 text-[0.78rem] leading-snug', chkCruz,
+          `Estou pagando dívida da empresa (${cruzados.map(x=>x.dv.credor).join(', ')}) com a minha reserva pessoal. Será registrado como "pagamento cruzado informado por você". O app não orienta o tratamento contábil: converse com o seu contador.`) : null,
+        h('p','mt-3 text-[0.7rem] text-dim leading-snug','Depois de pagar, confirme com o credor a baixa da cobrança e da negativação, se houver. Você pode desfazer logo após aplicar.'),
+        h('div','flex justify-end gap-2 mt-4', h('button','btn',{type:'button',onclick:()=>{ fase = 'montar'; redraw(); }},'Voltar'),
+          h('button','btn btn-primary',{type:'button',disabled: !!(cruzados.length && !cruzOk), onclick:()=>{
+            if(assina()!==sigRev){ toast('Os valores mudaram desde a simulação. Confira de novo.'); fase = 'montar'; redraw(); return; }
+            econAplicar(marcados);
+          }}, ic('check','w-4 h-4'),'Aplicar pagamento'))
+      ];
+    }
+    const tomPiso = pisoM >= 3 ? null : (pisoM >= 1 ? 'warn' : 'bad');
+    const linha = x => {
+      const on = sel.has(x.dv.id), emp = divTit(x.dv)==='Empresa', cruz = emp && !cob, cabe = x.custo <= resto + 0.005;
+      const cb = h('input',{type:'checkbox',class:'mt-1 shrink-0','aria-label':'Usar a reserva para quitar '+x.dv.credor}); cb.checked = on; cb.disabled = !on && !cabe;
+      cb.addEventListener('change',()=>{ if(cb.checked) sel.add(x.dv.id); else sel.delete(x.dv.id); redraw(); });
+      const ver = veredito(x);
+      return h('div',`flex items-start gap-3 rounded-xl px-3.5 py-3 ring-1 ${on?'ring-2 ring-[rgb(var(--indigo))] bg-fg/[0.06]':'ring-fg/10 bg-fg/[0.03]'}`,
+        cb,
+        h('div','min-w-0 flex-1',
+          h('div','flex items-center gap-2 flex-wrap', h('span','font-semibold text-[0.88rem]',x.dv.credor),
+            emp ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-fg/[0.06] ring-fg/10 text-mut','Empresa') : null,
+            cruz ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-amber/10 text-amber ring-amber/25',{title:'A reserva é pessoal: você confirma ao aplicar.'},'pagamento cruzado') : null,
+            x.vencida ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-fg/[0.06] ring-fg/10 text-dim','oferta vencida') : null),
+          h('div','text-[0.72rem] text-dim mt-0.5', ['falta ', h('span','pv',brl(x.falta))],
+            x.av>0 ? [' · oferta à vista ', h('span','pv',brl(x.av)), x.dv.avistaAte ? ' até '+dataBR(x.dv.avistaAte) : ''] : '',
+            x.totParc>0 ? [` · parcelado ${x.n}× `, h('span','pv',brl(x.pv)), ' (total ', h('span','pv',brl(x.totParc)), ')'] : ''),
+          h('div','text-[0.78rem] mt-1.5', ['Quitar custa ', h('b','num text-fg',h('span','pv',brl(x.custo))), ' · ',
+            x.economia>0 ? h('span','text-mint font-semibold',['economia estimada ', h('span','pv',brl(x.economia))]) : h('span','text-mut','sem oferta cadastrada: quita pelo saldo, sem economia calculável')]),
+          ver ? h('p','text-[0.72rem] text-mut leading-snug mt-1',ver) : null,
+          !cabe && !on ? h('p','text-[0.7rem] text-amber mt-1',['Faltam ', h('span','pv',brl(round2(x.custo-resto))), ' de excedente para quitar esta junto com as outras.']) : null));
+    };
+    return [
+      h('p','text-[0.82rem] text-mut mb-3','Quanto da reserva dá para usar sem ficar exposto e quais dívidas compensam mais. Nada é pago até você revisar.'),
+      h('section','grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-4 items-center rounded-2xl ring-1 ring-fg/10 bg-fg/[0.03] p-4',
+        h('div','', h('div','eyebrow !text-[0.62rem]','Disponível para esta estratégia'), h('div','mt-1.5', heroMoney(B.disp,'text-[2.3rem] font-semibold')),
+          h('p','text-[0.72rem] text-dim leading-snug mt-2',
+            B.RI.saldo>0 ? ['Reserva ', h('span','pv',brl(B.RI.saldo)), ' − piso ', h('span','pv',brl(B.piso)), ` (${fmtMeses(pisoM)} ${fmtMeses(pisoM)==='1'?'mês':'meses'} de despesas de `, h('span','pv',brl(B.RI.custo)), ').'] : 'Informe quanto você tem guardado na aba Reserva para o app calcular o que sobra acima do piso.'),
+          B.RI.custo<=0 && B.RI.saldo>0 ? h('p','text-[0.7rem] text-amber mt-1','Sem custo mensal de referência, o piso é zero. Ajuste na aba Reserva.') : null),
+        h('div','grid grid-cols-2 gap-3',
+          field('Manter na reserva (meses)', inPiso, `Meta da Reserva: ${B.RI.metaMeses}`),
+          field('Rendimento da reserva (% ao mês)', inRend, 'Sua premissa; confira no seu banco.'),
+          h('label','col-span-2 text-[0.76rem] text-mut leading-snug', chkEmp, 'Esta reserva também cobre dívidas da empresa'))),
+      tomPiso ? h('p',`mt-2 text-[0.74rem] leading-snug ${tomPiso==='bad'?'text-coral':'text-amber'}`, pisoM<1 ? 'Piso abaixo de 1 mês de despesas: qualquer imprevisto pode exigir novas dívidas. Decisão sua, não recomendada.' : 'Piso abaixo de 3 meses: a reserva fica fina para um imprevisto. Decisão sua.') : null,
+      h('div','mt-4 flex items-center justify-between gap-2', h('div','text-[0.8125rem] font-semibold text-mut flex items-center gap-2', ic('list-ordered','w-4 h-4 text-dim'),'Dívidas em aberto, da que mais compensa para a que menos'),
+        h('span','text-[0.7rem] text-dim', L.length ? `${L.length} ${L.length===1?'dívida':'dívidas'}` : '')),
+      L.length ? h('div','mt-2 flex flex-col gap-2 max-h-[34vh] overflow-y-auto scroll-thin p-0.5 pr-1.5', L.map(linha))
+        : h('p','mt-2 text-sm text-dim rounded-xl ring-1 ring-fg/10 bg-fg/[0.03] p-4','Nenhuma dívida em aberto sem plano. Dívidas já parceladas ou quitadas ficam de fora. Registre uma dívida, ou cadastre a oferta à vista dela, para comparar.'),
+      L.some(x=>!(x.economia>0)) ? h('p','mt-2 text-[0.7rem] text-dim leading-snug','Para o app comparar, cadastre em cada dívida a oferta à vista (valor e validade) e o parcelado (parcelas e valor). Sem esses dados, ele só mostra o saldo e não sugere sozinho.') : null,
+      h('section','mt-4 grid sm:grid-cols-3 gap-px rounded-xl overflow-hidden ring-1 ring-fg/10 bg-fg/10 [&>*]:bg-[rgb(var(--bg-card)/.97)]',
+        statCell('Usaria da reserva', h('span','pv',brl(usado)), resto>=0 ? ['sobram ', h('span','pv',brl(resto)), ' acima do piso'] : ''),
+        statCell('Reserva depois', h('span','pv',brl(saldoDepois)), cobDepois!=null ? `cobre ${fmtMeses(cobDepois)} ${fmtMeses(cobDepois)==='1'?'mês':'meses'} de despesas` : '', cobDepois!=null && cobDepois<pisoM ? 'text-amber' : ''),
+        statCell('Economia estimada', h('span','pv',brl(econ)), marcados.length ? `${marcados.length} ${marcados.length===1?'dívida':'dívidas'} marcada${marcados.length===1?'':'s'}` : 'marque uma dívida', econ>0 ? 'text-mint' : '')),
+      h('p','mt-2 text-[0.66rem] text-dim leading-snug','Economia estimada = o que você pagaria (parcelado, ou o saldo) menos o que paga à vista. São números dos seus cadastros, não uma garantia do credor. O app não afirma que pagar melhora score nem que a negativação sai na hora.'),
+      h('div','flex justify-end gap-2 mt-4', h('button','btn',{type:'button',onclick:closeModal},'Fechar'),
+        h('button','btn btn-primary',{type:'button',disabled:!marcados.length,onclick:()=>{ sigRev = assina(); cruzOk = false; chkCruz.checked = false; fase = 'revisar'; redraw(); }}, ic('clipboard-check','w-4 h-4'),'Revisar e aplicar'))
+    ];
+  });
+}
+
 function divGauge(R){
   const T = TONE[R.tom], SIZE = 232, c = SIZE/2, r = 88, sw = 14, C = 2*Math.PI*r, L = C*0.75, p = R.score/100;
   const gid = 'dg'+Math.random().toString(36).slice(2,6), rot = `rotate(135 ${c} ${c})`;
@@ -3548,6 +3711,7 @@ function divCard(dv){
           neg ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-coral/10 text-coral ring-coral/25',dv.neg) : null,
           divTit(dv)==='Empresa' ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-fg/[0.06] ring-fg/10 text-mut','Empresa') : null,
           (og=>og ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-fg/[0.06] ring-fg/10 text-mut',{title:(og.o?og.o+'. ':'')+(og.nota||'')}, og.e + (og.o ? ' · '+og.o.split(' (')[0] : '')) : null)(divOrgaoInfo(dv)),
+          (x=>x.elegivel && x.av>0 && x.av<x.falta ? h('span','rounded-full px-2 py-0.5 text-[0.64rem] font-semibold ring-1 bg-mint/10 text-mint ring-mint/25',{title:'Oferta à vista cadastrada. Veja em Economize × Dívidas.'},'Oferta à vista ', h('span','pv',brl(x.av))) : null)(econLinha(dv)),
           cincoAnos ? h('span','text-[0.64rem] text-dim',{title:'O CDC (art. 43, § 1º) limita a 5 anos o período de informações negativas nos cadastros. Isso não faz a dívida deixar de existir.'},'negativada há mais de 5 anos: confira se ainda consta') : null),
         h('div','text-[0.72rem] text-dim mt-0.5', ...info.flatMap((x,i)=>i?[' · ',x]:[x]))),
       h('span',`rounded-full px-2.5 py-1 text-[0.7rem] font-semibold ring-1 whitespace-nowrap ${stChip[0]}`,stChip[1])),
@@ -3585,7 +3749,9 @@ function viewDividas(){
   const cab = h('div','flex flex-wrap items-end justify-between gap-3 shrink-0',
     h('div','max-w-[70ch]', h('div','flex items-center gap-2 text-lg font-semibold tracking-tight', ic('landmark','w-5 h-5 text-mut'),'Dívidas'),
       h('p','text-sm text-mut mt-1','Dívidas que você já tem (Serasa, SPC, cobranças antigas). Ficam fora do orçamento até você escolher parcelar: aí as parcelas entram em Despesas.')),
-    h('button','btn btn-primary',{type:'button',onclick:()=>modalDivida(null)}, ic('plus','w-4 h-4'),'Nova dívida'));
+    h('div','flex items-center gap-2 flex-wrap',
+      h('button','btn',{type:'button',onclick:modalEconomize,title:'Usar o que você já guardou para quitar dívidas'}, ic('piggy-bank','w-4 h-4'),'Economize × Dívidas'),
+      h('button','btn btn-primary',{type:'button',onclick:()=>modalDivida(null)}, ic('plus','w-4 h-4'),'Nova dívida')));
   const kpi = (lbl, val, sub, cls='') => h('div','min-w-0', h('div','eyebrow !text-[0.62rem]',lbl), h('div',`num text-[1.15rem] font-semibold mt-1 truncate ${cls}`,val), h('div','text-[0.68rem] text-dim truncate',sub));
   const topo = h('div','grid grid-cols-1 xl:grid-cols-[22rem_minmax(0,1fr)] gap-4 shrink-0',
     h('section','glass rounded-2xl p-4 flex items-center gap-4',
